@@ -31,6 +31,10 @@ const PLAYER_RENDER_CONFIG = {
     }
 };
 
+// Teto de vidas: nenhuma recompensa pode deixar o jogador com mais de
+// 5 vidas no total (vidas iniciais: 3).
+const MAX_LIVES = 5;
+
 // Sistema de jogo inspirado no Contra
 const gameState = {
     score: 0,
@@ -54,14 +58,16 @@ const gameState = {
 // Progressão baseada nas oito áreas do Contra NES, usando os assets próprios do projeto.
 // Cada área muda o tema, o ritmo e a pressão dos inimigos sem depender dos gráficos do ROM.
 const CONTRA_STAGES = [
-    { name: 'Selva', subtitle: 'Entrada na ilha', color: '#527a3d', accent: '#b5d66a', duration: 60, enemyRate: 1.00 },
-    { name: 'Base 1', subtitle: 'Muralha exterior', color: '#405267', accent: '#82b4d6', duration: 65, enemyRate: 1.08 },
-    { name: 'Cachoeira', subtitle: 'Travessia vertical', color: '#286b78', accent: '#65d8d0', duration: 70, enemyRate: 1.12 },
-    { name: 'Base 2', subtitle: 'Corredor blindado', color: '#5b4141', accent: '#e09a73', duration: 70, enemyRate: 1.18 },
-    { name: 'Campo de Neve', subtitle: 'Frente congelada', color: '#657b91', accent: '#e4f3ff', duration: 75, enemyRate: 1.22 },
-    { name: 'Zona de Energia', subtitle: 'Reator central', color: '#60447c', accent: '#ed9cff', duration: 75, enemyRate: 1.28 },
-    { name: 'Hangar', subtitle: 'Núcleo mecânico', color: '#6a4f35', accent: '#f0bd62', duration: 80, enemyRate: 1.34 },
-    { name: 'Fortaleza Alienígena', subtitle: 'Batalha final', color: '#542c58', accent: '#ff8ee8', duration: 90, enemyRate: 1.42 }
+    // bg: imagem de fundo da área (Golden Axe, pixel art 16-bit, uma por
+    // fase) — a imagem é O fundo, sem camadas procedurais por cima.
+    { name: 'Selva', subtitle: 'Entrada na ilha', accent: '#b5d66a', duration: 60, enemyRate: 1.00, bg: 'assets/fundo-selva.jpg' },
+    { name: 'Base 1', subtitle: 'Muralha exterior', accent: '#82b4d6', duration: 65, enemyRate: 1.08, bg: 'assets/fundo-base1.jpg' },
+    { name: 'Cachoeira', subtitle: 'Travessia vertical', accent: '#65d8d0', duration: 70, enemyRate: 1.12, bg: 'assets/fundo-cachoeira.jpg' },
+    { name: 'Base 2', subtitle: 'Corredor blindado', accent: '#e09a73', duration: 70, enemyRate: 1.18, bg: 'assets/fundo-base2.jpg' },
+    { name: 'Campo de Neve', subtitle: 'Frente congelada', accent: '#e4f3ff', duration: 75, enemyRate: 1.22, bg: 'assets/fundo-neve.jpg' },
+    { name: 'Zona de Energia', subtitle: 'Reator central', accent: '#ed9cff', duration: 75, enemyRate: 1.28, bg: 'assets/fundo-energia.jpg' },
+    { name: 'Hangar', subtitle: 'Núcleo mecânico', accent: '#f0bd62', duration: 80, enemyRate: 1.34, bg: 'assets/fundo-hangar.jpg' },
+    { name: 'Fortaleza Alienígena', subtitle: 'Batalha final', accent: '#ff8ee8', duration: 90, enemyRate: 1.42, bg: 'assets/fundo-fortaleza.jpg' }
 ];
 
 function getCurrentStage() {
@@ -80,6 +86,7 @@ const gameAudio = {
     sounds: {
         // Sons básicos
         shoot: new Audio(),
+        enemyShoot: new Audio(),
         enemyHit: new Audio(),
         enemyDestroy: new Audio(),
         playerHit: new Audio(),
@@ -101,6 +108,7 @@ const gameAudio = {
 function initializeSounds() {
     // Configurar caminhos dos sons (quando disponíveis)
     gameAudio.sounds.shoot.src = 'assets/sounds/shoot.mp3';
+    gameAudio.sounds.enemyShoot.src = 'assets/sounds/enemy_shoot.mp3';
     gameAudio.sounds.enemyHit.src = 'assets/sounds/enemy_hit.mp3';
     gameAudio.sounds.enemyDestroy.src = 'assets/sounds/enemy_destroy.mp3';
     gameAudio.sounds.playerHit.src = 'assets/sounds/player_hit.mp3';
@@ -166,6 +174,120 @@ function generateSound(frequency, duration, type = 'sine') {
     }
 }
 
+// === RÁDIO TATUAPÉ FM (stream de fundo, botão 📻) ===
+// O stream é HTTP e a prévia é HTTPS: áudio é conteúdo misto "permitido"
+// pelos navegadores, então o elemento toca normalmente. Começa DESLIGADO
+// porque o navegador bloqueia autoplay com som — só liga com o clique do
+// jogador (ou tecla U). Independente do mute do jogo (tecla M) e do
+// restartGame/troca de fase: nada aqui pausa o áudio.
+const RADIO_STREAM_URL = 'http://82.145.41.8/stream.mp3?ipport=82.145.41.8_25646';
+const RADIO_VOLUME = 0.6;
+let radioPlaying = false;
+let radioUnavailable = false;
+let radioAudioEl = null;
+let radioBtnEl = null;
+let radioWired = false;
+
+function getRadioAudio() {
+    if (!radioAudioEl) {
+        try { radioAudioEl = document.getElementById('radioStream'); } catch (e) { radioAudioEl = null; }
+        if (radioAudioEl && !radioAudioEl.src) radioAudioEl.src = RADIO_STREAM_URL;
+    }
+    return radioAudioEl;
+}
+
+function updateRadioButton() {
+    if (!radioBtnEl) {
+        try { radioBtnEl = document.getElementById('radioBtn'); } catch (e) { radioBtnEl = null; }
+    }
+    const btn = radioBtnEl;
+    if (!btn) return;
+    if (radioUnavailable) {
+        btn.textContent = '📻 INDISPONÍVEL';
+        btn.classList.remove('radio-on');
+        btn.classList.add('radio-error');
+    } else if (radioPlaying) {
+        btn.textContent = '📻 TOCANDO';
+        btn.classList.add('radio-on');
+        btn.classList.remove('radio-error');
+    } else {
+        btn.textContent = '📻 RÁDIO';
+        btn.classList.remove('radio-on');
+        btn.classList.remove('radio-error');
+    }
+}
+
+function toggleRadio() {
+    const audio = getRadioAudio();
+    if (!audio) {
+        radioUnavailable = true;
+        updateRadioButton();
+        return;
+    }
+    if (radioPlaying) {
+        try { audio.pause(); } catch (e) { console.log('Erro ao pausar a rádio:', e); }
+        radioPlaying = false;
+        updateRadioButton();
+        return;
+    }
+    // Ligar: volume fixo e tentativa de play (só funciona a partir de
+    // um gesto do usuário — clique ou tecla — por causa do autoplay).
+    try { audio.volume = RADIO_VOLUME; } catch (e) {}
+    radioUnavailable = false;
+    let playResult;
+    try {
+        playResult = audio.play();
+    } catch (e) {
+        radioPlaying = false;
+        radioUnavailable = true;
+        updateRadioButton();
+        console.log('Rádio indisponível:', e);
+        return;
+    }
+    if (playResult && typeof playResult.then === 'function') {
+        playResult.then(() => {
+            radioPlaying = true;
+            radioUnavailable = false;
+            updateRadioButton();
+        }).catch((e) => {
+            radioPlaying = false;
+            radioUnavailable = true;
+            updateRadioButton();
+            console.log('Rádio indisponível:', e);
+        });
+    } else {
+        // Navegadores antigos: play() sem Promise — considera ligado.
+        radioPlaying = true;
+        updateRadioButton();
+    }
+}
+
+function initRadio() {
+    if (radioWired) return;
+    radioWired = true;
+    try { radioBtnEl = document.getElementById('radioBtn'); } catch (e) { radioBtnEl = null; }
+    const audio = getRadioAudio();
+    if (audio) {
+        try { audio.volume = RADIO_VOLUME; } catch (e) {}
+        if (audio.addEventListener) {
+            audio.addEventListener('error', () => {
+                radioPlaying = false;
+                radioUnavailable = true;
+                updateRadioButton();
+            });
+            audio.addEventListener('playing', () => {
+                radioPlaying = true;
+                radioUnavailable = false;
+                updateRadioButton();
+            });
+        }
+    }
+    if (radioBtnEl && radioBtnEl.addEventListener) {
+        radioBtnEl.addEventListener('click', toggleRadio);
+    }
+    updateRadioButton();
+}
+
 // Arrays para gerenciar elementos do jogo
 const bullets = [];
 const enemies = [];
@@ -180,10 +302,20 @@ const PERF_LIMITS = {
     enemyBombs: 18,
     explosions: 28,
     particles: 220,
-    powerups: 24
+    powerups: 24,
+    bgParticles: 120
 };
 let renderEffects = true;
 let frameNow = 0;
+// Tremor de tela do ataque pesado do Muse (rodada 8): quantos quadros
+// faltam e com que força. O mundo treme; o HUD não (o restore fica antes
+// de drawHUD, no gameLoop).
+let museShakeFrames = 0;
+let museShakeMag = 0;
+function triggerMuseShake(mag, frames) {
+    museShakeMag = mag;
+    museShakeFrames = Math.max(museShakeFrames, frames);
+}
 let sharedAudioContext = null;
 
 function trimTransient(list, limit) {
@@ -257,12 +389,12 @@ playerImages.arma_disparando_90_graus.src = 'assets/03 arma para cima disparando
 
 // Carregar os oito quadros da nova animação de ataque
 playerImages.attackFrames.forEach((image, index) => {
-    image.src = `assets/attack/frames/frame_${String(index).padStart(3, '0')}.png`;
+    image.src = `assets/attack/frames/frame_${String(index).padStart(3, '0')}.png?v=17`;
 });
 
 // Carregar os 64 quadros da animação de disparo (8 direções x 8 quadros).
 playerImages.shootFrames.forEach((image, index) => {
-    image.src = `assets/Shoot/frame_${String(index).padStart(3, '0')}.png`;
+    image.src = `assets/Shoot/frame_${String(index).padStart(3, '0')}.png?v=17`;
 });
 
 // Carregar as seis animações exportadas pelo SpriteForge Studio.
@@ -276,23 +408,87 @@ for (const [folder, frames] of Object.entries({
     death: playerImages.deathFrames
 })) {
     frames.forEach((image, index) => {
-        image.src = `assets/${folder}/frames/frame_${String(index).padStart(3, '0')}.png`;
+        image.src = `assets/${folder}/frames/frame_${String(index).padStart(3, '0')}.png?v=17`;
     });
 }
 
-// Imagens de fundo
-const backgroundImg = new Image();
-backgroundImg.src = 'assets/fundo 2d melhor fase 2.png';
+// Imagens de fundo: uma por fase (Golden Axe, pixel art 16-bit), carregadas
+// a partir do campo `bg` de cada área em CONTRA_STAGES.
+// `?v=17` (rodada 17): cache-busting para o navegador nunca servir imagem velha.
+const stageBackgroundImgs = CONTRA_STAGES.map(stage => {
+    const img = new Image();
+    img.src = stage.bg + '?v=17';
+    return img;
+});
 
-const backgroundImgA = new Image();
-backgroundImgA.src = 'assets/fundo 2d a.png';
+// Drone de ataque: quadricóptero com 4 motores (PNG com transparência, o
+// preto foi removido no pré-processamento) — ver drawDrone.
+const droneImg = new Image();
+droneImg.src = 'assets/drone.png';
 
-// === NOVA IMAGEM DA FASE 2 ===
-const backgroundImgPhase2 = new Image();
-backgroundImgPhase2.src = 'assets/fundo 2d melhor fase 2.png';
+// Imagem do chefão final: o Muse (avatar Jolly). Se falhar ao carregar, o
+// chefão da Fortaleza usa o sprite normal (ver drawEnemies).
+const museBossImg = new Image();
+museBossImg.src = 'assets/muse-boss.jpg';
 
-const sceneImg = new Image();
-sceneImg.src = 'assets/cena01.jpg';
+// Frames animados do chefão Muse (pixel art anos 80, fundo escuro):
+// idle (flutuando), attack (raio roxo) e hurt (tonto, com estrelas).
+// O desenho usa um medalhão com borda suave (feather) — ver getMuseBossSprite.
+const museBossFrames = {
+    idle: new Image(),
+    attack: new Image(),
+    hurt: new Image()
+};
+museBossFrames.idle.src = 'assets/muse-boss-idle.png';
+museBossFrames.attack.src = 'assets/muse-boss-attack.png';
+museBossFrames.hurt.src = 'assets/muse-boss-hurt.png';
+
+// Cache dos frames do Muse já mascarados (canvas 256×256 com feather).
+const museBossMaskedCache = {};
+const MUSE_MASK_SIZE = 256;
+
+// Há alguma arte do Muse carregada? (frames novos ou a foto antiga.)
+function museBossArtReady() {
+    for (const key of ['idle', 'attack', 'hurt']) {
+        const img = museBossFrames[key];
+        if (img && img.complete && img.naturalWidth > 0) return true;
+    }
+    return museBossImg.complete && museBossImg.naturalWidth > 0;
+}
+
+// Devolve o frame do Muse (idle/attack/hurt) já recortado num medalhão de
+// borda suave: a imagem inteira aparece ("contain", sem cortar o personagem
+// nem o raio do ataque) e um gradiente radial apaga a borda — o fundo
+// escuro do frame some no disco escuro atrás, sem corte duro. O resultado
+// é cacheado por estado; se nada carregou ainda, devolve null.
+function getMuseBossSprite(state) {
+    if (museBossMaskedCache[state]) return museBossMaskedCache[state];
+    let img = museBossFrames[state] || museBossFrames.idle;
+    if (!img || !img.complete || img.naturalWidth === 0) {
+        img = museBossFrames.idle;
+        if (!img || !img.complete || img.naturalWidth === 0) return null;
+    }
+    const c = document.createElement('canvas');
+    c.width = MUSE_MASK_SIZE;
+    c.height = MUSE_MASK_SIZE;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const s = Math.min(MUSE_MASK_SIZE / img.naturalWidth, MUSE_MASK_SIZE / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    g.drawImage(img, (MUSE_MASK_SIZE - dw) / 2, (MUSE_MASK_SIZE - dh) / 2, dw, dh);
+    g.globalCompositeOperation = 'destination-in';
+    const grad = g.createRadialGradient(
+        MUSE_MASK_SIZE / 2, MUSE_MASK_SIZE / 2, MUSE_MASK_SIZE * 0.28,
+        MUSE_MASK_SIZE / 2, MUSE_MASK_SIZE / 2, MUSE_MASK_SIZE * 0.48);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.72, 'rgba(255,255,255,1)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, MUSE_MASK_SIZE, MUSE_MASK_SIZE);
+    g.globalCompositeOperation = 'source-over';
+    museBossMaskedCache[state] = c;
+    return c;
+}
 
 // Sistema de animações avançado com sprites específicas
 const animations = {
@@ -456,8 +652,8 @@ let initialShieldDuration = 3600; // 60 segundos * 60 frames = 3600 frames
 let initialShieldTimer = 3600; // Cronômetro regressivo
 
 // === SISTEMA DE BOMBA ===
-let bombCount = 30; // Quantidade inicial de bombas
-let maxBombs = 500; // Máximo de bombas que o jogador pode ter
+let bombCount = 3; // Quantidade inicial de bombas (igual ao restartGame)
+let maxBombs = 10; // Máximo de bombas que o jogador pode ter (trava o HUD: sem ela os drops inflavam o contador sem limite)
 let bombCooldown = 0; // Cooldown entre usar bombas
 let bombMaxCooldown = 300; // 5 segundos de cooldown
 
@@ -490,6 +686,7 @@ const lavaColors = [
 // === NOVAS VARIÁVEIS PARA ANIMAÇÕES ESPECIAIS ===
 let specialAnimTimer = 0;  // Timer para animações especiais
 let isInSpecialAnim = false;  // Flag para controlar animações especiais
+let gameOverStuckFrames = 0; // Contador de segurança: Game Over preso atrás da animação de morte
 let previousAnim = 'idle_noweapon';  // Para voltar à animação anterior
 
 // Sistema de armas especiais/correntes
@@ -508,7 +705,8 @@ let shootingUpTimer = 0;
 // Física do jogador (estilo Contra)
 let velocityY = 0;
 let onGround = false;
-let jumpPower = -12;
+let jumpPower = -13.5; // Pulo um pouco mais alto (era -12)
+let coyoteTimer = 0; // Coyote time: pular um instante após sair da plataforma
 const gravity = 0.6;
 const groundLevel = CANVAS_HEIGHT - (frameHeight * scale) - 20;
 let maxJumpHeight = 150;
@@ -549,43 +747,68 @@ const cannons = [
 
 // Configurações de armas (inspirado no Contra) - SISTEMA PROGRESSIVO
 const weapons = {
-    normal: { 
-        damage: 20, speed: 8, cooldown: 10, color: '#ffff00',
+    normal: {
+        damage: 20, speed: 8, cooldown: 10, color: '#00e5ff', beamStyle: 'zigzag',
         description: 'Tiro Normal',
         bulletSize: 4, bulletCount: 1, ammo: 1000
     },
-    spread: { 
-        damage: 18, speed: 9, cooldown: 8, color: '#ffff00',
-        description: 'Tiro Triplo Expandido', 
+    spread: {
+        damage: 18, speed: 9, cooldown: 8, color: '#b678ff', beamStyle: 'plasma',
+        description: 'Tiro Triplo Expandido',
         bulletSize: 5, bulletCount: 3, spreadAngle: 25, ammo: 1000
     },
-    laser: { 
-        damage: 35, speed: 14, cooldown: 12, color: '#ffff00',
+    laser: {
+        damage: 35, speed: 14, cooldown: 12, color: '#7fd4ff', beamStyle: 'beam',
         description: 'Laser Penetrante',
         bulletSize: 8, bulletCount: 1, piercing: true, ammo: 1000
     },
-    machine: { 
-        damage: 15, speed: 12, cooldown: 3, color: '#ffff00',
+    machine: {
+        damage: 15, speed: 12, cooldown: 3, color: '#ffd23e', beamStyle: 'zigzag',
         description: 'Metralhadora Rápida',
         bulletSize: 3, bulletCount: 2, ammo: 1000
     },
     // === NOVAS ARMAS PROGRESSIVAS ===
     plasma: {
-        damage: 45, speed: 16, cooldown: 15, color: '#ffff00',
+        damage: 45, speed: 16, cooldown: 15, color: '#ff4dff', beamStyle: 'plasma',
         description: 'Plasma Devastador',
         bulletSize: 10, bulletCount: 1, explosive: true, ammo: 1000
     },
     storm: {
-        damage: 25, speed: 11, cooldown: 6, color: '#ffff00', 
+        damage: 25, speed: 11, cooldown: 6, color: '#7dff5e', beamStyle: 'plasma',
         description: 'Tempestade de Projéteis',
         bulletSize: 4, bulletCount: 5, spreadAngle: 40, ammo: 1000
     },
     nuclear: {
-        damage: 80, speed: 10, cooldown: 25, color: '#ffff00',
+        damage: 80, speed: 10, cooldown: 25, color: '#ff7a1a', beamStyle: 'flame',
         description: 'Núcleo Atômico',
         bulletSize: 15, bulletCount: 1, explosive: true, piercing: true, ammo: 1000
     }
 };
+
+// Mapa arma → cor do raio de energia (estilo da imagem de referência:
+// ciano relâmpago, plasma roxo, azul-branco, amarelo elétrico, magenta,
+// verde e chama laranja). Só o visual muda — dano, velocidade, colisão
+// e comportamento continuam iguais.
+const WEAPON_BEAM = {
+    normal: { color: '#00e5ff', style: 'zigzag' },   // ciano relâmpago
+    spread: { color: '#b678ff', style: 'plasma' },   // plasma roxo
+    laser: { color: '#7fd4ff', style: 'beam' },      // azul-branco
+    machine: { color: '#ffd23e', style: 'zigzag' },  // amarelo elétrico
+    plasma: { color: '#ff4dff', style: 'plasma' },   // magenta
+    storm: { color: '#7dff5e', style: 'plasma' },    // verde
+    nuclear: { color: '#ff7a1a', style: 'flame' }    // chama laranja
+};
+const weaponKeyByObj = new Map(Object.entries(weapons).map(([k, v]) => [v, k]));
+
+// Equipar arma com aviso na tela (teclas 1–8, botões mobile e power-ups).
+function equipWeapon(type) {
+    if (!weapons[type]) return;
+    weaponType = type;
+    if (typeof weapons[type].ammo === 'number') {
+        weapons[type].currentAmmo = weapons[type].ammo;
+    }
+    showBanner(weapons[type].description.toUpperCase() + ' EQUIPADA!');
+}
 
 // Variáveis da animação do cenário
 let backgroundX = 0;
@@ -594,7 +817,7 @@ let backgroundScrolling = false;
 let parallaxOffset = 0; // Para efeito parallax
 
 // === SISTEMA DE PAINEL DE CONTROLES RECOLHÍVEL ===
-let controlsPanelVisible = true;
+let controlsPanelVisible = false; // Começa recolhido (não cobre o chão)
 let controlsPanelToggleTimer = 0;
 const CONTROLS_PANEL_TOGGLE_COOLDOWN = 30; // 30 frames = 0.5 segundos
 
@@ -747,6 +970,11 @@ document.addEventListener('keydown', e => {
         gameAudio.enabled = !gameAudio.enabled;
         console.log('Sons:', gameAudio.enabled ? 'Ligados' : 'Desligados');
     }
+
+    if (e.code === 'KeyU') {
+        // Rádio Tatuapé FM: ligar/desligar o stream de fundo
+        toggleRadio();
+    }
     
     if (e.code === 'KeyH') {
         // Alternar visibilidade do painel de controles
@@ -755,6 +983,11 @@ document.addEventListener('keydown', e => {
             controlsPanelToggleTimer = CONTROLS_PANEL_TOGGLE_COOLDOWN;
             console.log('Painel de controles:', controlsPanelVisible ? 'Visível' : 'Oculto');
         }
+    }
+
+    if (e.code === 'KeyG') {
+        // Alternar mostrador de ângulos (painel + anel ao redor da jogadora)
+        toggleAimSettings();
     }
 
     // Alternar tiro em todos os ângulos (multi = 8 direções ao mesmo tempo)
@@ -773,29 +1006,29 @@ document.addEventListener('keydown', e => {
     
     // === CHEAT CODES PARA TESTE - ARMAS PROGRESSIVAS ===
     if (e.code === 'Digit1') {
-        weaponType = 'normal';
+        equipWeapon('normal');
     }
     if (e.code === 'Digit2') {
-        weaponType = 'spread';
+        equipWeapon('spread');
     }
     if (e.code === 'Digit3') {
-        weaponType = 'laser';
+        equipWeapon('laser');
     }
     if (e.code === 'Digit4') {
-        weaponType = 'machine';
+        equipWeapon('machine');
     }
     if (e.code === 'Digit5') {
-        weaponType = 'plasma';
+        equipWeapon('plasma');
     }
     if (e.code === 'Digit6') {
-        weaponType = 'storm';
+        equipWeapon('storm');
     }
     if (e.code === 'Digit7') {
-        weaponType = 'nuclear';
+        equipWeapon('nuclear');
     }
     if (e.code === 'Digit8') {
         // Arma especial adicional (pode ser expandida no futuro)
-        weaponType = 'nuclear'; // Por enquanto, usa a mesma arma nuclear
+        equipWeapon('nuclear'); // Por enquanto, usa a mesma arma nuclear
     }
     
     // === CONTROLE DA BOMBA ===
@@ -1029,6 +1262,10 @@ let aimAngleDisplayDegrees = 0;
 // Transparência do mostrador (padrão um pouco mais visível)
 let aimIndicatorOpacity = 0.12;
 
+// Mostrador de ângulos (painel + anel ao redor da jogadora) começa recolhido
+// para não poluir a tela em combate; tecla G ou clique no título reabre.
+let aimIndicatorVisible = false;
+
 // Escala do mostrador (régua) - controlada por slider
 let aimIndicatorScale = 1.0;
 
@@ -1090,8 +1327,14 @@ function createDirectionalBullet(x, y, direction, weapon, type = 'normal') {
     const angleRad = (direction.angle * Math.PI) / 180;
     const vx = Math.cos(angleRad) * direction.speed;
     const vy = Math.sin(angleRad) * direction.speed;
-    
-    createBullet(x, y, vx, vy, weapon, type);
+
+    // Boca da arma (rodada 10): o tiro nasce NA FRENTE da jogadora, na
+    // direção do tiro e na altura da mão (~42% da altura do sprite), e não
+    // no centro dela — antes ele aparecia atrás dela. Usa o mesmo vetor
+    // direção da bala, então vale para os 8 ângulos e para o modo multi.
+    const muzzleDist = (frameWidth * scale) / 2 + 14;
+    const gunY = y - (frameHeight * scale) * 0.08;
+    createBullet(x + Math.cos(angleRad) * muzzleDist, gunY + Math.sin(angleRad) * muzzleDist, vx, vy, weapon, type);
 }
 
 // Criar bala
@@ -1104,6 +1347,7 @@ function createBullet(x, y, vx, vy, weapon, type = 'normal') {
         damage: weapon.damage,
         color: weapon.color,
         type: type,
+        weaponKey: weaponKeyByObj.get(weapon) || 'normal', // p/ cor/estilo do raio
         size: weapon.bulletSize || 4,
         life: 120,
         // === PROPRIEDADES AVANÇADAS DAS BALAS ===
@@ -1117,10 +1361,11 @@ function createBullet(x, y, vx, vy, weapon, type = 'normal') {
 
 // Função de pulo (nova física)
 function jump() {
-    if (onGround) {
+    if (onGround || coyoteTimer > 0) {
         velocityY = jumpPower;
         onGround = false;
-        
+        coyoteTimer = 0;
+
         // Som de pulo
         playSound('jump', 330, 200);
     }
@@ -1311,17 +1556,27 @@ function drawGroundLimit() {
 
 // Atualizar física do jogador
 function updatePlayerPhysics() {
+    const wasOnGround = onGround;
     // Aplicar gravidade
     if (!onGround) {
         velocityY += gravity;
     }
-    
+
     // Atualizar posição vertical
     posY += velocityY;
-    
+
     // Verificar colisões com plataformas
     checkPlatformCollisions();
-    
+
+    // Coyote time: saiu da plataforma sem pular — ainda dá para pular por instantes.
+    if (wasOnGround && !onGround && velocityY >= 0) {
+        coyoteTimer = 8; // ~0,13s
+    } else if (onGround) {
+        coyoteTimer = 0;
+    } else if (coyoteTimer > 0) {
+        coyoteTimer--;
+    }
+
     // Limitar a altura máxima (teto)
     if (posY < 80) {
         posY = 80;
@@ -1329,8 +1584,8 @@ function updatePlayerPhysics() {
     }
 }
 
-// Criar inimigo
-function createEnemy(type = 'soldier') {
+// Criar inimigo (isMuse = chefão final da Fortaleza Alienígena: o Muse).
+function createEnemy(type = 'soldier', isMuse = false) {
     const enemyTypes = {
         soldier: {
             health: 30,
@@ -1338,7 +1593,7 @@ function createEnemy(type = 'soldier') {
             speed: 2.1,
             color: '#ff4444',
             size: 20,
-            shootChance: 0.03,
+            shootChance: 0.05,
             usePlayerSprite: true,
             tintPalette: ['#ff4444', '#44ff44', '#44aaff', '#ff44ff', '#ffaa00', '#00ffff']
         },
@@ -1348,18 +1603,30 @@ function createEnemy(type = 'soldier') {
             speed: 1.2,
             color: '#4444ff',
             size: 30,
-            shootChance: 0.015,
+            shootChance: 0.03,
             usePlayerSprite: true,
             tintPalette: ['#66ccff', '#4444ff', '#00ffff', '#00ff99']
         },
+        drone: {
+            // Robô voador de ataque: HP baixo, pequeno, voa na altura da
+            // jogadora e atira mirado (mesmo telegraph dos demais).
+            health: 20,
+            damage: 10,
+            speed: 1.6,
+            color: '#ffaa00',
+            size: 24,
+            shootChance: 0.04,
+            usePlayerSprite: false,
+            tintPalette: ['#ffaa00', '#ffcc33', '#ff8800']
+        },
         boss: {
-            // Chefão gigante
-            health: 1500,
+            // Chefão gigante — vida cortada em 1/3 (era 1500) para a luta não se arrastar.
+            health: 1000,
             damage: 45,
             speed: 0.9,
             color: '#8B00FF',
             size: 80,
-            shootChance: 0.06,
+            shootChance: 0.08,
             isBoss: true,
             usePlayerSprite: true,
             tintPalette: ['#8B00FF', '#ff00aa', '#aa00ff']
@@ -1370,15 +1637,19 @@ function createEnemy(type = 'soldier') {
 
     // Dimensões do sprite do inimigo (usar a mesma base da personagem)
     // Todos os inimigos usam a mesma caixa corporal da personagem principal.
-    const enemyW = frameWidth * scale;
-    const enemyH = frameHeight * scale;
+    // Chefão: escala explícita 1,8× em vez de esticamento — a caixa de colisão
+    // cresce junto para continuar batendo com o desenho.
+    const visualScale = type === 'boss' ? 1.8 : 1;
+    // Drone: caixa pequena própria (52×34), sem usar a base da personagem.
+    const enemyW = type === 'drone' ? 52 : frameWidth * scale * visualScale;
+    const enemyH = type === 'drone' ? 34 : frameHeight * scale * visualScale;
 
     // Spawn: normalmente no chão, às vezes em plataformas elevadas (estilo Contra)
     const groundSurfaceY = CANVAS_HEIGHT - (frameHeight * scale) - 20;
 
     // Pegar uma plataforma aleatória (inclui chão) para spawn
     // Boss sempre nasce no chão
-    const spawnOnPlatform = (type !== 'boss') && (Math.random() < 0.25);
+    const spawnOnPlatform = (type !== 'boss' && type !== 'drone') && (Math.random() < 0.25);
     let spawnY = groundSurfaceY - enemyH;
 
     if (spawnOnPlatform) {
@@ -1388,6 +1659,11 @@ function createEnemy(type = 'soldier') {
             spawnY = p.y - enemyH;
         }
     }
+
+    // Drone nasce no ar, numa faixa de altura variada (desce até a altura da
+    // jogadora durante o voo — ver updateEnemies).
+    const hoverBaseY = type === 'drone' ? (groundSurfaceY - 120 - Math.random() * 140) : 0;
+    if (type === 'drone') spawnY = hoverBaseY;
 
     // Cor/tinta do inimigo (misturados)
     const palette = Array.isArray(enemy.tintPalette) ? enemy.tintPalette : ['#ff4444'];
@@ -1412,11 +1688,26 @@ function createEnemy(type = 'soldier') {
         h: enemyH,
         type: type,
         isBoss: !!enemy.isBoss,
+        isMuse: !!isMuse,
+        // Drone voador: flutua com balanço senoidal (ver updateEnemies).
+        isFlying: type === 'drone',
+        hoverBaseY: hoverBaseY,
+        hoverPhase: Math.random() * Math.PI * 2,
+        hoverAmp: 12 + Math.random() * 14,
+        hoverSpeed: 0.02 + Math.random() * 0.02,
+        rotorAngle: 0,
+        // Falas do chefão Muse durante a luta (ver updateEnemies).
+        tauntTimer: 200 + Math.floor(Math.random() * 100),
+        visualScale: visualScale,
         shootChance: enemy.shootChance,
         shootCooldown: 0,
-        weaponType: type === 'boss' ? 'nuclear' : (type === 'robot' ? 'laser' : (Math.random() < 0.35 ? 'spread' : 'normal')),
+        // Mira telegrafada: antes de atirar o inimigo para e aponta (~0,5s).
+        aimTimer: 0,
+        // Padrão de ataque do chefão: alterna 'fan' (leque de 5) e 'aimed' (mirado).
+        bossPattern: 'fan',
+        weaponType: type === 'boss' ? 'nuclear' : (type === 'robot' ? 'laser' : (type === 'drone' ? 'normal' : (Math.random() < 0.35 ? 'spread' : 'normal'))),
         weaponFlash: 0,
-        bombCount: type === 'boss' ? 5 : (type === 'robot' ? 3 : 2),
+        bombCount: type === 'boss' ? 5 : (type === 'robot' ? 3 : (type === 'drone' ? 0 : 2)),
         bombCooldown: 90 + Math.floor(Math.random() * 100),
         bombChance: type === 'boss' ? 0.008 : (type === 'robot' ? 0.004 : 0.0025),
 
@@ -1425,7 +1716,8 @@ function createEnemy(type = 'soldier') {
             facingRight: false,
             changeDirTimer: 40 + Math.floor(Math.random() * 140),
             pauseTimer: 0,
-            jumpCooldown: 20 + Math.floor(Math.random() * 80)
+            // Espera longa entre pulos (3–5s): o pulo só acontece com propósito.
+            jumpCooldown: 180 + Math.floor(Math.random() * 120)
         },
 
         // Estado de animação individual; os PNGs são compartilhados com Juliette.
@@ -1437,7 +1729,7 @@ function createEnemy(type = 'soldier') {
         },
 
         // Render
-        renderMode: 'spriteForge',
+        renderMode: type === 'drone' ? 'drone' : 'spriteForge',
         tintColor: tintColor,
 
         // === NOVO: FORMA ALEATÓRIA ===
@@ -1445,10 +1737,10 @@ function createEnemy(type = 'soldier') {
 
         // === NOVO: SISTEMA DE ÁTOMOS ORBITANTES ===
         atomOrbs: {
-            count: type === 'boss' ? 6 : (type === 'robot' ? 4 : 3),
+            count: type === 'boss' ? 6 : (type === 'robot' ? 4 : (type === 'drone' ? 2 : 3)),
             orbs: [],
             rotationSpeed: type === 'boss' ? 0.02 : (type === 'robot' ? 0.03 : 0.05),
-            radius: type === 'boss' ? 90 : (type === 'robot' ? 45 : 35),
+            radius: type === 'boss' ? 90 : (type === 'robot' ? 45 : (type === 'drone' ? 26 : 35)),
             initialized: false
         }
     });
@@ -1471,7 +1763,10 @@ function initializeEnemyAtoms(enemy) {
             // Chefão: cores roxas/magentas vibrantes
             orbColors = ['#8B00FF', '#FF00FF', '#FF00AA', '#AA00FF', '#DA00FF', '#FF00DD'];
         } else if (enemy.type === 'robot') {
+            // Robô: tons de azul/ciano
             orbColors = ['#00FFFF', '#0080FF', '#4040FF'];
+        } else if (enemy.type === 'drone') {
+            orbColors = ['#ffaa00', '#ffcc33', '#ff8800'];
         } else {
             orbColors = ['#FF4040', '#FF8040', '#FFFF40'];
         }
@@ -1515,6 +1810,15 @@ function createPowerup(x, y, type = 'random') {
     });
 }
 
+// Power-up inicial perto do spawn, para o jogador aprender a mecânica logo.
+let initialPowerupSpawned = false;
+function spawnInitialPowerup() {
+    if (initialPowerupSpawned) return;
+    initialPowerupSpawned = true;
+    const groundY = CANVAS_HEIGHT - (frameHeight * scale) - 20;
+    createPowerup(320, groundY - 120, 'spread');
+}
+
 // Criar explosão
 function createExplosion(x, y, size = 30) {
     addExplosion({
@@ -1542,15 +1846,29 @@ function createExplosion(x, y, size = 30) {
 
 // Atualizar balas
 function updateBullets() {
+    const groundY = CANVAS_HEIGHT - (frameHeight * scale) - 20;
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
+        const prevY = bullet.y;
         bullet.x += bullet.vx;
         bullet.y += bullet.vy;
         bullet.life--;
-        
+
+        // Tiro do Muse: faíscas roxas no rastro + explosão ao bater no chão.
+        if (bullet.isMuse) {
+            if (renderEffects && Math.random() < 0.35) {
+                addParticle({ x: bullet.x, y: bullet.y, vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2, life: 16, color: Math.random() > 0.5 ? '#ff66ff' : '#cc66ff', size: Math.random() * 2 + 1.5 });
+            }
+            if (bullet.y + bullet.size >= groundY && prevY + bullet.size < groundY) {
+                createMuseImpactBurst(bullet.x, groundY);
+                bullets.splice(i, 1);
+                continue;
+            }
+        }
+
         // Remove bala se saiu da tela ou morreu
-        if (bullet.x < -20 || bullet.x > CANVAS_WIDTH + 20 || 
-            bullet.y < -20 || bullet.y > CANVAS_HEIGHT + 20 || 
+        if (bullet.x < -20 || bullet.x > CANVAS_WIDTH + 20 ||
+            bullet.y < -20 || bullet.y > CANVAS_HEIGHT + 20 ||
             bullet.life <= 0) {
             bullets.splice(i, 1);
         }
@@ -1608,6 +1926,45 @@ const enemyAnimationFrames = {
     death: playerImages.deathFrames
 };
 
+// Recorte do conteúdo visível de cada animação do sprite (frames 256×256;
+// medido por transparência alfa nos PNGs de assets/*/frames).
+// O quadro tem 20 px de margem no topo e 13 px embaixo, e desenhá-lo inteiro
+// deixava o chefão flutuando ~10 px acima do chão (escala 1,8×) com a cabeça
+// para fora da caixa de colisão — o "recorte ruim" ao andar. Com o recorte,
+// os pés encostam no chão e a cabeça fica no topo da caixa; a altura visível
+// não muda (o tamanho 1,8× do chefão é mantido). O centro horizontal do
+// recorte é ~127 em todas as animações, então o personagem não balança de
+// um lado para o outro ao trocar de quadro.
+const ENEMY_SPRITE_CROP = {
+    idle: { x: 40, y: 20, w: 176, h: 224 }, // re-medido na rodada 17 para os frames largos (união dos 8: x 40..215, y 20..243; centro ~128)
+    walk: { x: 62, y: 20, w: 132, h: 224 }, // re-medido na rodada 14 para os frames novos v2 (união dos 8: x 62..193, y 20..243; centro ~127,5; os frames v1 tinham só 77 px de largura — perfil fino demais)
+    run: { x: 51, y: 20, w: 152, h: 223 }, // re-medido na rodada 11 para os frames novos (união dos 8: x 51..202, y 20..242; centro ~127, igual aos demais)
+    jump: { x: 67, y: 26, w: 122, h: 218 }, // re-medido na rodada 13 para os frames novos (união dos 8: x 67..188, y 26..243; centro ~127; bottom-align: todos os quadros com o pé em y=243, como no layout antigo)
+    hit: { x: 65, y: 20, w: 126, h: 224 }, // re-medido na rodada 13 para os frames novos (união dos 8: x 65..190, y 20..243; centro ~127)
+    death: { x: 70, y: 20, w: 116, h: 224 }, // re-medido na rodada 13 para os frames novos (união dos 8: x 70..185, y 20..243; centro ~127)
+    // Tiro (rodada 14): a união dos 64 quadros de Shoot (x 3..252, y 7..249).
+    // O recorte por direção existe porque as uniões variam muito — o raio
+    // aponta para lados diferentes e infla a largura do quadro (cima: 108 px;
+    // cima-direita: 250 px). O centro é ~127,5 em todos os blocos, então a
+    // personagem não balança ao trocar de direção; o raio fica dentro do
+    // recorte e não é cortado. Inimigos nunca entram em estado 'shoot'
+    // (updateEnemyAnimationState só produz idle/walk/run/jump/hit/death),
+    // mas a entrada deixa o fallback correto se algum dia entrarem.
+    // Blocos: 0=cima, 1=cima-direita, 2=direita, 3=baixo-direita, 4=baixo,
+    // 5=baixo-esquerda, 6=esquerda, 7=cima-esquerda.
+    shoot: { x: 3, y: 7, w: 250, h: 243 },
+    shoot_up: { x: 74, y: 8, w: 108, h: 242 },
+    shoot_up_right: { x: 3, y: 12, w: 250, h: 238 },
+    shoot_right: { x: 45, y: 12, w: 166, h: 238 },
+    shoot_down_right: { x: 57, y: 8, w: 142, h: 242 },
+    shoot_down: { x: 69, y: 8, w: 117, h: 242 },
+    shoot_down_left: { x: 59, y: 8, w: 137, h: 242 },
+    shoot_left: { x: 53, y: 8, w: 150, h: 242 },
+    shoot_up_left: { x: 55, y: 7, w: 146, h: 243 },
+    // Sequência de ataque frontal (cópia do bloco da direita).
+    attack: { x: 45, y: 12, w: 166, h: 238 }
+};
+
 function updateEnemyAnimationState(enemy) {
     const next = enemy.isDying ? 'death' :
         (enemy.hitTimer > 0 ? 'hit' :
@@ -1641,6 +1998,21 @@ function advanceEnemyAnimation(enemy) {
     }
 }
 
+// Dano a um inimigo pelo caminho normal (o mesmo das balas e da corrente):
+// tira o HP, reage com a animação 'hit' e só mata quando o HP zera.
+function damageEnemy(enemy, damage) {
+    if (!enemy || enemy.isDying) return;
+    enemy.health -= damage;
+    if (enemy.health <= 0) {
+        beginEnemyDeath(enemy);
+    } else if (enemy.anim) {
+        enemy.hitTimer = 48;
+        enemy.anim.state = 'hit';
+        enemy.anim.frameIndex = 0;
+        enemy.anim.frameCounter = 0;
+    }
+}
+
 function beginEnemyDeath(enemy) {
     if (enemy.isDying) return;
     enemy.isDying = true;
@@ -1654,21 +2026,28 @@ function beginEnemyDeath(enemy) {
     const ex = enemy.x + (enemy.w || enemy.size) / 2;
     const ey = enemy.y + (enemy.h || enemy.size) / 2;
     createExplosion(ex, ey, enemy.isBoss ? 70 : 30);
-    gameState.score += enemy.type === 'robot' ? 200 : (enemy.isBoss ? 1000 : 100);
+    gameState.score += enemy.type === 'drone' ? 150 : (enemy.type === 'robot' ? 200 : (enemy.isBoss ? 1000 : 100));
     playSound('enemyDestroy', 300, 300);
     gameState.enemiesDefeated++;
     if (enemy.isBoss) {
         gameState.bossesDefeated++;
-        gameState.lives += 10;
+        // Recompensa de chefão: +1 vida, com teto de 5 vidas no total
+        // (antes eram +10 vidas por chefão — o contador inflava até 70+).
+        gameState.lives = Math.min(MAX_LIVES, gameState.lives + 1);
         for (const key in weapons) {
             if (typeof weapons[key].ammo === 'number') weapons[key].currentAmmo = 5000;
         }
+        // Vitória sobre o chefão: banner e avanço de fase após ~2 s de
+        // celebração (o relógio da fase fica congelado até lá — ver
+        // updateGamePhase). O chefão não some mais com o fim do tempo.
+        showBanner('CHEFÃO DERROTADO!', enemy.isMuse ? 'O Muse foi derrotado!' : 'A área foi libertada!');
+        bossVictoryTimer = 120;
     } else if (Math.random() < 0.3) {
         createPowerup(enemy.x, enemy.y);
     }
     if (gameState.enemiesDefeated > 0 && gameState.enemiesDefeated % 30 === 0) {
         const bossAlive = enemies.some(e => e.isBoss && !e.isDying);
-        if (!bossQueued && !bossAlive) {
+        if (!bossQueued && !bossAlive && bossVictoryTimer === 0) {
             queueBossSpawn();
             requestGeminiScreenUpdate();
         }
@@ -1698,10 +2077,10 @@ function updateEnemies() {
         }
         if (enemy.hitTimer > 0) enemy.hitTimer--;
 
-        // Pequena chance de "pausar" (parar e atirar)
-        if (enemy.ai.pauseTimer > 0) {
-            enemy.ai.pauseTimer--;
-            enemy.vx = 0;
+        // Pequena chance de "pausar" (parar e atirar) — e parar para mirar.
+        if (enemy.ai.pauseTimer > 0 || enemy.aimTimer > 0) {
+            if (enemy.ai.pauseTimer > 0) enemy.ai.pauseTimer--;
+            enemy.vx = 0; // parado: em pausa ou mirando (telegraph do tiro)
         } else {
             // Trocar direção às vezes
             enemy.ai.changeDirTimer--;
@@ -1720,36 +2099,86 @@ function updateEnemies() {
             enemy.vx = dir * baseSpeed;
         }
 
-        // Pulo aleatório (estilo run-and-gun)
-        if (enemy.ai.jumpCooldown > 0) enemy.ai.jumpCooldown--;
-        if (enemy.onGround && enemy.ai.jumpCooldown === 0 && Math.random() < 0.10) {
-            enemy.vy = -9.5 - Math.random() * 2.5;
+        // Drone voador: sem gravidade e sem chão — flutua com balanço senoidal
+        // e desce devagar até a altura da jogadora; deriva para a esquerda com
+        // leve perseguição horizontal. Mirando, fica parado no ar.
+        if (enemy.isFlying) {
+            enemy.rotorAngle = (enemy.rotorAngle || 0) + 0.5;
+            const groundLevel = CANVAS_HEIGHT - (frameHeight * scale) - 20;
+            const targetY = posY + (frameHeight * scale) / 2 - (enemy.h || 34) / 2;
+            enemy.hoverBaseY += Math.max(-0.5, Math.min(0.5, (targetY - enemy.hoverBaseY) * 0.01));
+            enemy.hoverBaseY = Math.max(groundLevel - 280, Math.min(groundLevel - 50, enemy.hoverBaseY));
+            enemy.y = enemy.hoverBaseY + Math.sin((frameNow || 0) * 0.001 * 60 * (enemy.hoverSpeed || 0.03) + (enemy.hoverPhase || 0)) * (enemy.hoverAmp || 16);
+            if (enemy.aimTimer > 0) {
+                enemy.vx = 0; // parado no ar enquanto mira
+            } else {
+                const playerCX = posX + (frameWidth * scale) / 2;
+                const enemyCX = enemy.x + (enemy.w || 52) / 2;
+                const chase = Math.max(-0.6, Math.min(0.6, (playerCX - enemyCX) * 0.002));
+                enemy.vx = -enemy.speed * 0.7 + chase;
+            }
+            enemy.x += enemy.vx;
+            enemy.vy = 0;
             enemy.onGround = false;
-            enemy.ai.jumpCooldown = 45 + Math.floor(Math.random() * 120);
+        } else {
+            // Pulo com propósito (nunca aleatório): o inimigo só pula quando o jogador
+            // está acima dele (para alcançar) ou quando está parado há um tempo.
+            // Espera longa (3–5s) entre pulos — fim do efeito "quicando".
+            // O chefão Muse não pula (ele flutua no lugar).
+            if (enemy.ai.jumpCooldown > 0) enemy.ai.jumpCooldown--;
+            if (!enemy.isMuse && enemy.onGround && enemy.ai.jumpCooldown === 0) {
+                const playerCenterY = posY + (frameHeight * scale) / 2;
+                const enemyFeetY = enemy.y + (enemy.h || enemy.size);
+                const playerAbove = playerCenterY < enemyFeetY - 90;
+                const stuckJump = enemy.ai.pauseTimer > 0 && Math.random() < 0.5;
+                if (playerAbove || stuckJump) {
+                    enemy.vy = -8 - Math.random() * 1.5; // pulo menor
+                    enemy.onGround = false;
+                    enemy.ai.jumpCooldown = 180 + Math.floor(Math.random() * 120);
+                } else {
+                    enemy.ai.jumpCooldown = 60; // reavalia em 1s, sem pular
+                }
+            }
+
+            // Gravidade
+            enemy.vy += gravity;
+
+            // Movimento
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+
+            // Colisões com plataformas/chão
+            checkEnemyPlatformCollisions(enemy);
         }
 
-        // Gravidade
-        enemy.vy += gravity;
-
-        // Movimento
-        enemy.x += enemy.vx;
-        enemy.y += enemy.vy;
-
-        // Colisões com plataformas/chão
-        checkEnemyPlatformCollisions(enemy);
-
         // Animação SpriteForge compartilhada; estado e temporização são individuais.
-        updateEnemyAnimationState(enemy);
-        advanceEnemyAnimation(enemy);
+        // O drone tem desenho próprio e não usa os quadros da Juliette.
+        if (enemy.renderMode !== 'drone') {
+            updateEnemyAnimationState(enemy);
+            advanceEnemyAnimation(enemy);
+        }
 
         // Armas progressivas dos adversários: cada classe possui uma arma,
         // mira o jogador e usa a mesma tabela de armas da personagem principal.
-        if (enemy.shootCooldown > 0) enemy.shootCooldown--;
+        // Antes de atirar, o inimigo PARA e MIRA por ~0,5s (telegraph): dá para
+        // ver a linha de mira e desviar. No ar, atira menos e para baixo.
         if (enemy.weaponFlash > 0) enemy.weaponFlash--;
-        if (enemy.shootCooldown === 0 && Math.random() < enemy.shootChance) {
-            fireEnemyWeapon(enemy);
-            const weapon = weapons[enemy.weaponType] || weapons.normal;
-            enemy.shootCooldown = weapon.cooldown * 4 + (enemy.isBoss ? 20 : 35) + Math.floor(Math.random() * 35);
+        if (enemy.aimTimer > 0) {
+            enemy.aimTimer--;
+            if (enemy.aimTimer === 0) {
+                fireEnemyWeapon(enemy);
+                const weapon = weapons[enemy.weaponType] || weapons.normal;
+                const bossBonus = enemy.isMuse ? 10 : (enemy.isBoss ? 20 : 35);
+                enemy.shootCooldown = weapon.cooldown * 3 + bossBonus + Math.floor(Math.random() * 35);
+            }
+        } else {
+            if (enemy.shootCooldown > 0) enemy.shootCooldown--;
+            // No chão (ou voando, no caso do drone) atira na frequência cheia;
+            // pulando, atira menos (o spread para baixo já vem de fireEnemyWeapon).
+            const aimChance = (enemy.onGround || enemy.isFlying) ? enemy.shootChance : enemy.shootChance * 0.4;
+            if (enemy.shootCooldown === 0 && Math.random() < aimChance) {
+                enemy.aimTimer = enemy.isBoss ? 45 : 30; // ~0,75s chefão, ~0,5s demais
+            }
         }
 
         // Bombas com trajetória balística, pavio e explosão.
@@ -1758,6 +2187,23 @@ function updateEnemies() {
             throwEnemyBomb(enemy);
             enemy.bombCount--;
             enemy.bombCooldown = enemy.isBoss ? 180 : 260;
+        }
+
+        // Falas do chefão Muse durante a luta.
+        if (enemy.isMuse) {
+            if (enemy.tauntTimer > 0) enemy.tauntTimer--;
+            if (enemy.tauntTimer === 0) {
+                const taunts = [
+                    'Vamos testar sua mira!',
+                    'Eu sou o Muse, o chefão final!',
+                    'Você não passa daqui!',
+                    'Meus tiros são mais rápidos que meus commits!',
+                    'O Jolly chegou para lutar!'
+                ];
+                const line = taunts[Math.floor(Math.random() * taunts.length)];
+                addFloatingText(enemy.x + (enemy.w || enemy.size) / 2, enemy.y - 40, line, '#ff66ff');
+                enemy.tauntTimer = 300 + Math.floor(Math.random() * 180);
+            }
         }
 
         // Remove inimigo se saiu muito da tela
@@ -1813,33 +2259,100 @@ function getEnemyAimDirection(enemy) {
     const tx = posX + (frameWidth * scale) / 2;
     const ty = posY + (frameHeight * scale) / 2;
     const angle = Math.atan2(ty - sy, tx - sx) * 180 / Math.PI;
-    return { x: sx, y: sy, angle, speed: 5 };
+    const radians = angle * Math.PI / 180;
+    // Boca da arma: o tiro nasce na arma/mão, na frente do sprite, e não
+    // no centro do corpo (a "barriga"). O telegrafado também passa a sair
+    // da arma até o alvo (ele usa este mesmo ponto de origem).
+    let mx = sx, my = sy;
+    if (enemy.isMuse) {
+        // Medalhão: o raio roxo sai da borda do medalhão, na direção da mira.
+        const r = (PLAYER_RENDER_CONFIG.visual.targetVisibleHeight * (enemy.visualScale || 1)) / 2;
+        mx = sx + Math.cos(radians) * (r + 6);
+        my = sy + Math.sin(radians) * (r + 6);
+    } else if (enemy.renderMode === 'drone') {
+        // Drone: canhão na frente da imagem (a imagem é mais larga que a caixa).
+        const out = Math.max(w * 0.9, 46) + 6;
+        mx = sx + Math.cos(radians) * out;
+        my = sy + Math.sin(radians) * out;
+    } else {
+        // Soldado/robô/chefão: ponta da arma desenhada (drawEnemyWeapon).
+        const gunLength = enemy.weaponType === 'nuclear' ? 34 : (enemy.weaponType === 'laser' ? 30 : 25);
+        const dir = enemy.ai?.facingRight ? 1 : -1;
+        mx = sx + dir * (gunLength + 6);
+        my = sy;
+    }
+    return { x: mx, y: my, angle, speed: 5 };
 }
 
 function fireEnemyWeapon(enemy) {
+    // Limite de balas inimigas simultâneas (6 normais, 8 chefão): não sufocar
+    // a tela. É um teto flexível — um leque pode passar um pouco dele.
+    let enemyBulletCount = 0;
+    for (const b of bullets) if (b.type === 'enemy') enemyBulletCount++;
+    if (enemyBulletCount >= (enemy.isBoss ? 8 : 6)) return;
+
     const weapon = weapons[enemy.weaponType] || weapons.normal;
     const aim = getEnemyAimDirection(enemy);
-    const count = Math.min(weapon.bulletCount || 1, 5);
-    const spread = weapon.spreadAngle || 0;
-    const step = count > 1 ? spread / (count - 1) : 0;
-    const start = count > 1 ? -spread / 2 : 0;
-    const color = enemy.isBoss ? '#ff66ff' : (enemy.type === 'robot' ? '#66ccff' : '#ff6644');
-    for (let i = 0; i < count; i++) {
-        const angle = aim.angle + start + step * i;
-        const radians = angle * Math.PI / 180;
-        createEnemyBullet(
-            aim.x, aim.y,
-            Math.cos(radians) * weapon.speed,
-            Math.sin(radians) * weapon.speed,
-            color,
-            Math.max(3, Math.min(weapon.bulletSize || 4, 10)),
-            weapon.damage,
-            enemy.weaponType
-        );
+    // "No ar" aqui é só quem está pulando — o drone voa, mas atira tiro único
+    // mirado como um soldado no chão (o spread para baixo é só do pulo).
+    const airborne = !enemy.onGround && !enemy.isFlying;
+    // Dano da bala inimiga: bem menor que o contato (5/8/12 de energia).
+    const bulletDamage = enemy.isBoss ? 12 : (enemy.type === 'robot' ? 8 : 5);
+    const color = enemy.isBoss ? '#ff66ff' : (enemy.type === 'robot' ? '#66ccff' : (enemy.type === 'drone' ? '#ffaa00' : '#ff6644'));
+    // Bala maior e mais visível (tamanho mínimo 6, até 14).
+    const bulletSize = Math.max(6, Math.min((weapon.bulletSize || 4) * 1.6, 14));
+
+    // Chefão: alterna leque de 5 tiros e tiro mirado único (com a pausa do
+    // cooldown entre um e outro). O Muse usa o mesmo padrão.
+    if (enemy.isBoss) {
+        if (enemy.bossPattern === 'aimed') {
+            const radians = aim.angle * Math.PI / 180;
+            createEnemyBullet(aim.x, aim.y, Math.cos(radians) * 12, Math.sin(radians) * 12, color, 12, bulletDamage, 'nuclear', enemy.isMuse);
+            enemy.bossPattern = 'fan';
+            // Tiro pesado mirado do Muse: tremor forte + rajada roxa na boca.
+            if (enemy.isMuse) { triggerMuseShake(5, 7); createMuseFireBurst(aim.x, aim.y); }
+        } else {
+            const fanCount = 5, fanSpread = 60;
+            for (let i = 0; i < fanCount; i++) {
+                const angle = aim.angle - fanSpread / 2 + (fanSpread / (fanCount - 1)) * i;
+                const radians = angle * Math.PI / 180;
+                createEnemyBullet(aim.x, aim.y, Math.cos(radians) * weapon.speed, Math.sin(radians) * weapon.speed, color, bulletSize, bulletDamage, enemy.weaponType, enemy.isMuse);
+            }
+            enemy.bossPattern = 'aimed';
+            // Leque do Muse: tremor leve + rajada roxa na boca.
+            if (enemy.isMuse) { triggerMuseShake(3, 5); createMuseFireBurst(aim.x, aim.y); }
+        }
+    } else if (airborne) {
+        // No ar: spread de 3 tiros inclinado para baixo (a frequência menor
+        // já vem do aimChance reduzido em updateEnemies).
+        const count = 3, spread = 30;
+        for (let i = 0; i < count; i++) {
+            const angle = aim.angle - spread / 2 + (spread / (count - 1)) * i + 15;
+            const radians = angle * Math.PI / 180;
+            createEnemyBullet(aim.x, aim.y, Math.cos(radians) * weapon.speed, Math.sin(radians) * weapon.speed, color, bulletSize, bulletDamage, enemy.weaponType);
+        }
+    } else {
+        const count = Math.min(weapon.bulletCount || 1, 5);
+        const spread = weapon.spreadAngle || 0;
+        const step = count > 1 ? spread / (count - 1) : 0;
+        const start = count > 1 ? -spread / 2 : 0;
+        for (let i = 0; i < count; i++) {
+            const angle = aim.angle + start + step * i;
+            const radians = angle * Math.PI / 180;
+            createEnemyBullet(
+                aim.x, aim.y,
+                Math.cos(radians) * weapon.speed,
+                Math.sin(radians) * weapon.speed,
+                color,
+                bulletSize,
+                bulletDamage,
+                enemy.weaponType
+            );
+        }
     }
-    enemy.weaponFlash = 6;
+    enemy.weaponFlash = 8;
     enemy.lastWeaponAngle = aim.angle;
-    playSound('shoot', enemy.isBoss ? 180 : 260, 90);
+    playSound('enemyShoot', enemy.isBoss ? 180 : 260, 90);
 }
 
 function throwEnemyBomb(enemy) {
@@ -1881,25 +2394,7 @@ function detonateEnemyBomb(index) {
             createShieldHitEffect(px, py);
             if (shieldEnergy === 0) deactivateShield();
         } else {
-            gameState.hitsReceived++;
-            playerHealth -= bomb.damage;
-            invulnerable = true;
-            invulnerableTime = 120;
-            playSound('playerHit', 150, 400);
-            startSpecialAnimation('hit');
-            if (playerHealth <= 0 || gameState.hitsReceived >= getPhaseMaxHits()) {
-                gameState.lives--;
-                if (gameState.lives <= 0) {
-                    startSpecialAnimation('death', 'idle');
-                    gameState.gameOver = true;
-                    playSound('gameOver', 150, 1000);
-                } else {
-                    startSpecialAnimation('death', 'idle');
-                    playerHealth = 100;
-                    gameState.hitsReceived = 0;
-                    weaponType = 'normal';
-                }
-            }
+            applyPlayerDamage(bomb.damage);
         }
     }
     enemyBombs.splice(index, 1);
@@ -1941,8 +2436,9 @@ function drawEnemyBombs() {
     }
 }
 
-// Criar bala inimiga
-function createEnemyBullet(x, y, vx, vy, color = '#ff4444', size = 3, damage = 20, weaponType = 'normal') {
+// Criar bala inimiga (isMuse = tiro do chefão Muse: ganha rastro roxo,
+// faíscas e explosão de impacto roxa).
+function createEnemyBullet(x, y, vx, vy, color = '#ff4444', size = 3, damage = 20, weaponType = 'normal', isMuse = false) {
     addBullet({
         x: x,
         y: y,
@@ -1953,7 +2449,8 @@ function createEnemyBullet(x, y, vx, vy, color = '#ff4444', size = 3, damage = 2
         weaponType: weaponType,
         type: 'enemy',
         size: size,
-        life: 120
+        life: 120,
+        isMuse: !!isMuse
     });
 }
 
@@ -2027,6 +2524,9 @@ function updateParticles() {
 }
 
 // Função para desenhar o fundo com scroll
+// Fundo da fase: A imagem de fundo da área atual (Golden Axe), limpa, sem
+// camadas por cima. A imagem rola com backgroundX (parallax 1×) e se repete
+// para o scroll infinito; cobre do topo até o piso.
 function drawBackground() {
     // Atualiza posição do fundo se estiver movendo
     if (backgroundScrolling) {
@@ -2036,62 +2536,638 @@ function drawBackground() {
             backgroundX += backgroundSpeed;
         }
     }
-    
-    // Desenha o fundo principal (repetindo para criar scroll infinito)
+
+    const stage = getCurrentStage();
+    const stageIndex = Math.max(0, Math.min(CONTRA_STAGES.length - 1, gameState.currentPhase - 1));
+    const stageImg = stageBackgroundImgs[stageIndex];
+
     const bgWidth = CANVAS_WIDTH;
     const bgHeight = CANVAS_HEIGHT;
-    
-    // Calcula quantas repetições do fundo são necessárias
     const numRepeats = Math.ceil(CANVAS_WIDTH / bgWidth) + 2;
-    
-    // Calcular onde começa o piso para posicionar o "fundo 2d melhor" acima
+
+    // Calcular onde começa o piso para posicionar o fundo acima dele.
     const groundLevel = CANVAS_HEIGHT - (frameHeight * scale) - 20;
     const backgroundLayerHeight = groundLevel; // Altura da camada de fundo (até o piso)
-    
-    for (let i = -1; i < numRepeats; i++) {
-        const x = (backgroundX % bgWidth) + (i * bgWidth);
-        
-        // Desenha a cena01 como primeiro plano (com menos transparência)
-        if (sceneImg.complete) {
-            ctx.globalAlpha = 0.9; // Diminuir transparência (era 1.0)
-            ctx.drawImage(sceneImg, x, 0, bgWidth, bgHeight);
-            ctx.globalAlpha = 1.0;
-        }
-        
-        // === SISTEMA DE FASES: ESCOLHER FUNDO BASEADO NA FASE ATUAL ===
-        let currentBackgroundImg = backgroundImg; // Fase 1 padrão
-        
-        if (gameState.currentPhase === 2 && backgroundImgPhase2.complete) {
-            currentBackgroundImg = backgroundImgPhase2; // Fase 2
-        }
-        
-        // Sobrepõe o fundo da fase atual apenas acima do piso
-        if (currentBackgroundImg.complete) {
-            ctx.globalAlpha = 0.8; // Aumentar um pouco a transparência desta camada
-            // Desenhar apenas a parte que fica acima do piso
+
+    if (stageImg && stageImg.complete && stageImg.naturalWidth > 0) {
+        for (let i = -1; i < numRepeats; i++) {
+            const x = (backgroundX % bgWidth) + (i * bgWidth);
             ctx.drawImage(
-                currentBackgroundImg, 
-                0, 0, currentBackgroundImg.width, currentBackgroundImg.height, // Fonte completa
-                x, 0, bgWidth, backgroundLayerHeight // Destino: da posição x, y=0, até o nível do piso
+                stageImg,
+                0, 0, stageImg.naturalWidth, stageImg.naturalHeight,
+                x, 0, bgWidth, backgroundLayerHeight
             );
-            ctx.globalAlpha = 1.0;
+        }
+    } else {
+        // Imagem ainda carregando: preenche com escuro para a tela nunca
+        // ficar preta por falta do fundo.
+        ctx.fillStyle = '#0a0a12';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, backgroundLayerHeight);
+    }
+}
+
+// === ANIMAÇÃO DA CACHOEIRA (fase 3, rodada 5) ===
+// Filetes de água caindo + névoa na base + brilho no lago, desenhados POR
+// CIMA da imagem Golden Axe da Cachoeira (a imagem continua sendo o fundo;
+// nada do sistema de camadas removido na rodada 4 volta). Coordenadas em
+// frações da imagem — a imagem é esticada para CANVAS_WIDTH × altura do
+// piso, então as frações acompanham o redimensionamento. O deslocamento
+// horizontal segue o scroll do fundo (backgroundX), como a própria imagem.
+// Só a fase 3, só com renderEffects ligado. ~40 filetes + 9 névoas.
+const WATERFALL_COLS = [
+    { x0: 0.365, x1: 0.405, y0: 0.44, y1: 0.72, count: 7 },   // queda fina da esquerda
+    { x0: 0.400, x1: 0.565, y0: 0.26, y1: 0.81, count: 22 },  // queda central (principal)
+    { x0: 0.560, x1: 0.630, y0: 0.23, y1: 0.68, count: 11 }   // quedas finas da direita
+];
+const WATERFALL_MIST = { x0: 0.37, x1: 0.63, y0: 0.70, y1: 0.87, count: 9 };
+const waterfallStreaks = []; // { col, x, y, len, speed, alpha, width } em frações
+const waterfallMist = [];    // { x, y, r, speed, phase, alpha } em frações
+function initWaterfallFX() {
+    if (waterfallStreaks.length > 0) return;
+    for (const col of WATERFALL_COLS) {
+        for (let i = 0; i < col.count; i++) {
+            waterfallStreaks.push({
+                col,
+                x: col.x0 + Math.random() * (col.x1 - col.x0),
+                y: col.y0 + Math.random() * (col.y1 - col.y0),
+                len: 0.05 + Math.random() * 0.07,      // 30–80 px num fundo de ~650 px
+                speed: 0.004 + Math.random() * 0.005,  // ~2,5–6 px/quadro
+                alpha: 0.10 + Math.random() * 0.20,
+                width: 2 + Math.floor(Math.random() * 2)
+            });
+        }
+    }
+    for (let i = 0; i < WATERFALL_MIST.count; i++) {
+        waterfallMist.push({
+            x: WATERFALL_MIST.x0 + Math.random() * (WATERFALL_MIST.x1 - WATERFALL_MIST.x0),
+            y: WATERFALL_MIST.y0 + Math.random() * (WATERFALL_MIST.y1 - WATERFALL_MIST.y0),
+            r: 18 + Math.random() * 27,                // raio em px
+            speed: 0.0004 + Math.random() * 0.0006,    // sobe devagar
+            phase: Math.random() * Math.PI * 2,
+            alpha: 0.05 + Math.random() * 0.05
+        });
+    }
+}
+function drawWaterfallFX() {
+    if (gameState.currentPhase !== 3 || !renderEffects) return;
+    initWaterfallFX();
+    const bgH = CANVAS_HEIGHT - (frameHeight * scale) - 20; // mesma altura do fundo
+    const bgW = CANVAS_WIDTH;
+    const time = (frameNow || 0) * 0.001;
+
+    // Atualizar filetes (caem e voltam ao topo da coluna) e névoa (sobe e some).
+    for (const s of waterfallStreaks) {
+        s.y += s.speed;
+        if (s.y > s.col.y1) s.y = s.col.y0;
+    }
+    for (const m of waterfallMist) {
+        m.y -= m.speed;
+        if (m.y < WATERFALL_MIST.y0 - 0.05) {
+            m.y = WATERFALL_MIST.y1;
+            m.x = WATERFALL_MIST.x0 + Math.random() * (WATERFALL_MIST.x1 - WATERFALL_MIST.x0);
         }
     }
 
-    // Filtro cromático leve para diferenciar as áreas sem sobrecarregar o Canvas.
-    const stage = getCurrentStage();
-    if (stage) {
-        ctx.save();
-        ctx.globalAlpha = 0.16;
-        ctx.fillStyle = stage.color;
-        ctx.fillRect(0, 0, CANVAS_WIDTH, backgroundLayerHeight);
-        ctx.globalAlpha = 0.18;
-        ctx.fillStyle = stage.accent;
-        for (let x = (backgroundX % 90) - 90; x < CANVAS_WIDTH + 90; x += 90) {
-            ctx.fillRect(x, backgroundLayerHeight * 0.18, 2, backgroundLayerHeight * 0.7);
+    // Desenhar por tile (mesma repetição do drawBackground), para os filetes
+    // ficarem grudados na queda d'água mesmo com o fundo rolando.
+    const numRepeats = Math.ceil(CANVAS_WIDTH / bgW) + 2;
+    ctx.save();
+    for (let i = -1; i < numRepeats; i++) {
+        const x0 = (backgroundX % bgW) + (i * bgW);
+        if (x0 > CANVAS_WIDTH || x0 + bgW < 0) continue;
+        // Filetes de água.
+        for (const s of waterfallStreaks) {
+            const sx = x0 + s.x * bgW;
+            const sy = s.y * bgH;
+            ctx.globalAlpha = s.alpha;
+            ctx.strokeStyle = '#dff4ff';
+            ctx.lineWidth = s.width;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx, sy + s.len * bgH);
+            ctx.stroke();
         }
-        ctx.restore();
+        // Névoa na base da cachoeira (círculos suaves, deriva lateral).
+        for (const m of waterfallMist) {
+            const drift = Math.sin(time * 0.5 + m.phase) * 12;
+            const mx = x0 + m.x * bgW + drift;
+            const my = m.y * bgH;
+            const pulse = 0.6 + 0.4 * Math.sin(time * 0.8 + m.phase);
+            const g = ctx.createRadialGradient(mx, my, 0, mx, my, m.r);
+            g.addColorStop(0, `rgba(234, 246, 255, ${m.alpha * pulse})`);
+            g.addColorStop(1, 'rgba(234, 246, 255, 0)');
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+            ctx.fill();
+        }
     }
+    // Brilho sutil na água do lago (faixa do pé da imagem, largura total).
+    for (let li = 0; li < 4; li++) {
+        const ly = (0.905 + li * 0.025) * bgH;
+        ctx.globalAlpha = 0.05 + 0.04 * Math.sin(time * 1.1 + li * 1.7);
+        ctx.strokeStyle = '#bfe8ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, ly);
+        ctx.lineTo(CANVAS_WIDTH, ly);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// === VIDA AMBIENTE DOS FUNDOS (rodada 6) ===
+// Movimento sutil por cima das imagens Golden Axe: vento nas árvores e
+// cipós, fumaça, neve, poeira, brilhos. A imagem continua sendo O fundo
+// (nada do sistema de camadas removido na rodada 4 volta); são só efeitos
+// leves por cima, sempre por baixo do personagem/inimigos/HUD (chamado
+// logo após drawBackground, junto com drawWaterfallFX). Coordenadas em
+// frações da imagem (0–1), como drawWaterfallFX. Partículas "tile" ficam
+// grudadas na imagem quando o fundo rola (desenhadas por tile);
+// partículas "screen" são atmosféricas e cobrem a tela inteira. Só a fase
+// certa, só com renderEffects ligado. Total por fase: 6–49 partículas.
+function hexA(hex, a) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+// kind: leaf (folha caindo), mist (névoa), smoke/steam (fumaça subindo),
+// snow (floco, screen), aurora (faixa, screen), sway (risco balançando),
+// swayFan (leque de 3 riscos), swayCurve (cipó curvo), swayDown (cabo
+// pendurado), beam (holofote), glow (brilho pulsante), orb (orbe com
+// núcleo), window (janela piscando), flash (relâmpago), lamp (lâmpada
+// balançando), dust (poeira), spark (faísca subindo), beacon (luz piscando),
+// butterfly (borboleta), rainbow (arco-íris), droplet (gotinha subindo),
+// bird (pássaro, screen), arc (arco elétrico), flame (chama de tocha),
+// reflection (reflexo no chão).
+const ambientParticles = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [], 8: [] };
+let ambientLifeReady = false;
+function initAmbientLife() {
+    if (ambientLifeReady) return;
+    ambientLifeReady = true;
+    const R = Math.random;
+    // --- Fase 1 Selva: folhas caindo, névoa deslizando, cipós balançando ---
+    for (let i = 0; i < 12; i++) ambientParticles[1].push({ kind: 'leaf', x: 0.05 + R() * 0.9, y: R() * 0.9, size: 3 + R() * 2.5, speed: 0.0005 + R() * 0.0007, sway: 0.0003 + R() * 0.0004, phase: R() * Math.PI * 2, alpha: 0.25 + R() * 0.2, color: R() < 0.5 ? '#7fae4a' : '#a8c86a' });
+    for (let i = 0; i < 6; i++) ambientParticles[1].push({ kind: 'mist', x: 0.1 + R() * 0.8, y: 0.48 + R() * 0.2, r: 30 + R() * 25, speed: 0.0002, phase: R() * Math.PI * 2, alpha: 0.04 + R() * 0.04, color: '#cfe0e8', x0: 0.08, x1: 0.92 });
+    for (const vx of [0.02, 0.13, 0.21, 0.85, 0.96]) ambientParticles[1].push({ kind: 'swayCurve', x: vx, y0: 0.02, y1: 0.30, amp: 8, speed: 0.5 + R() * 0.3, phase: R() * Math.PI * 2, alpha: 0.25, color: '#5a7a3a', w: 3 });
+    // --- Fase 2 Base 1: holofotes varrendo, fumaça das barracas, grama ---
+    ambientParticles[2].push({ kind: 'beam', x: 0.245, y: 0.285, baseAngle: -0.95, len: 0.85, width: 70, speed: 0.22, phase: 0 });
+    ambientParticles[2].push({ kind: 'beam', x: 0.685, y: 0.375, baseAngle: -0.70, len: 0.80, width: 70, speed: 0.18, phase: 2.1 });
+    for (const [sx, sy] of [[0.06, 0.56], [0.31, 0.56], [0.49, 0.58], [0.73, 0.56], [0.85, 0.60], [0.58, 0.60]]) ambientParticles[2].push({ kind: 'smoke', x: sx, y: sy, y0: sy, yTop: sy - 0.22, x0: sx, r: 10 + R() * 10, speed: 0.0004 + R() * 0.0003, phase: R() * Math.PI * 2, alpha: 0.05 + R() * 0.03, color: '#cfc8bb' });
+    for (const gx of [0.06, 0.15, 0.28, 0.42, 0.55, 0.68, 0.82, 0.94]) ambientParticles[2].push({ kind: 'sway', x: gx, y: 0.90 + R() * 0.06, len: 0.016, amp: 3, speed: 0.7 + R() * 0.4, phase: R() * Math.PI * 2, alpha: 0.35, color: '#8fae5a', w: 2 });
+    // --- Fase 3 Cachoeira: drawWaterfallFX continua; só pinheiros das bordas ---
+    for (const [px, py, pl] of [[0.045, 0.18, 0.04], [0.96, 0.32, 0.04], [0.285, 0.64, 0.03], [0.765, 0.64, 0.03], [0.075, 0.40, 0.035], [0.925, 0.48, 0.035]]) ambientParticles[3].push({ kind: 'swayFan', x: px, y: py, len: pl, amp: 4, spread: 8, speed: 0.6 + R() * 0.3, phase: R() * Math.PI * 2, alpha: 0.35, color: '#2f6b3a', w: 2 });
+    // --- Fase 4 Base 2: fumaça das chaminés, janelas piscando ---
+    for (const [sx, sy] of [[0.19, 0.14], [0.19, 0.17], [0.74, 0.26], [0.74, 0.29], [0.36, 0.19], [0.49, 0.27], [0.57, 0.29], [0.63, 0.31], [0.02, 0.21], [0.55, 0.33]]) ambientParticles[4].push({ kind: 'smoke', x: sx, y: sy, y0: sy, yTop: sy - 0.20, x0: sx, r: 10 + R() * 10, speed: 0.0004 + R() * 0.0003, phase: R() * Math.PI * 2, alpha: 0.06 + R() * 0.03, color: '#9a94a8' });
+    for (const [wx, wy] of [[0.115, 0.375], [0.135, 0.415], [0.225, 0.395], [0.255, 0.435], [0.355, 0.41], [0.385, 0.47], [0.52, 0.56], [0.56, 0.60], [0.755, 0.52], [0.975, 0.535]]) ambientParticles[4].push({ kind: 'window', x: wx, y: wy, w: 9, h: 12, speed: 0.25 + R() * 0.35, phase: R() * Math.PI * 2, color: '#ffd75e' });
+    // --- Fase 5 Campo de Neve: neve caindo, aurora, pinheiros balançando ---
+    for (let i = 0; i < 40; i++) ambientParticles[5].push({ kind: 'snow', screen: true, x: R() * CANVAS_WIDTH, y: R(), size: 2 + R() * 2, speed: 0.001 + R() * 0.0015, phase: R() * Math.PI * 2, alpha: 0.3 + R() * 0.4 });
+    for (const [ay, ah, as] of [[0.04, 0.06, 0.15], [0.13, 0.07, 0.22], [0.21, 0.06, 0.18]]) ambientParticles[5].push({ kind: 'aurora', screen: true, y: ay, h: ah, speed: as, phase: R() * Math.PI * 2, alpha: 0.04 + R() * 0.03 });
+    for (const [px, py, pl] of [[0.05, 0.20, 0.04], [0.185, 0.28, 0.038], [0.31, 0.46, 0.03], [0.85, 0.34, 0.038], [0.94, 0.30, 0.038], [0.68, 0.48, 0.028]]) ambientParticles[5].push({ kind: 'swayFan', x: px, y: py, len: pl, amp: 4, spread: 8, speed: 0.6 + R() * 0.3, phase: R() * Math.PI * 2, alpha: 0.3, color: '#9fc4e8', w: 2 });
+    // --- Fase 6 Zona de Energia: orbes pulsando, relâmpago, vapor das torres ---
+    for (const [ox, oy, oc, or_] of [[0.16, 0.26, '#b678ff', 22], [0.47, 0.20, '#66ccff', 24], [0.42, 0.52, '#66ccff', 20], [0.80, 0.60, '#66ccff', 20], [0.45, 0.42, '#b678ff', 12], [0.81, 0.45, '#b678ff', 12]]) ambientParticles[6].push({ kind: 'orb', x: ox, y: oy, r: or_, color: oc, speed: 0.8 + R() * 0.5, phase: R() * Math.PI * 2, alpha: 0.15 + R() * 0.1 });
+    ambientParticles[6].push({ kind: 'flash', pts: [[0.40, 0.10], [0.44, 0.18], [0.41, 0.24], [0.47, 0.32], [0.44, 0.40]], period: 6.5, phase: 0 });
+    ambientParticles[6].push({ kind: 'flash', pts: [[0.86, 0.16], [0.90, 0.22], [0.87, 0.28], [0.93, 0.36]], period: 8.0, phase: 3.0 });
+    for (const [sx, sy] of [[0.10, 0.14], [0.25, 0.08], [0.37, 0.28], [0.74, 0.10], [0.86, 0.32], [0.49, 0.30]]) ambientParticles[6].push({ kind: 'steam', x: sx, y: sy, y0: sy, yTop: sy - 0.18, x0: sx, r: 12 + R() * 10, speed: 0.0005 + R() * 0.0003, phase: R() * Math.PI * 2, alpha: 0.05 + R() * 0.03, color: '#b9a8e8' });
+    // --- Fase 7 Hangar: lâmpadas balançando, poeira nos feixes de luz, ganchos ---
+    for (const [lx, ly, lr] of [[0.115, 0.135, 34], [0.315, 0.30, 26], [0.525, 0.105, 38], [0.675, 0.225, 28], [0.845, 0.26, 30]]) ambientParticles[7].push({ kind: 'lamp', x: lx, y: ly, r: lr, amp: 5, speed: 0.5 + R() * 0.3, phase: R() * Math.PI * 2, alpha: 0.10 + R() * 0.06, color: '#ffcf6e' });
+    for (let i = 0; i < 14; i++) ambientParticles[7].push({ kind: 'dust', x: 0.50 + R() * 0.36, y: 0.30 + R() * 0.32, size: 1.5 + R(), speed: 0.5 + R() * 0.6, phase: R() * Math.PI * 2, alpha: 0.12 + R() * 0.18 });
+    for (const [hx, hy, hl] of [[0.165, 0.05, 0.30], [0.50, 0.06, 0.32], [0.83, 0.04, 0.20]]) ambientParticles[7].push({ kind: 'swayDown', x: hx, y: hy, len: hl, amp: 4, speed: 0.45 + R() * 0.25, phase: R() * Math.PI * 2, alpha: 0.5, color: '#2a2a33', w: 2 });
+    // --- Fase 8 Fortaleza: cristais pulsando, névoa no chão, faíscas subindo ---
+    for (const [cx, cy, cr] of [[0.13, 0.15, 55], [0.86, 0.15, 55], [0.16, 0.58, 60], [0.50, 0.45, 70], [0.80, 0.58, 60], [0.36, 0.62, 35], [0.70, 0.62, 35]]) ambientParticles[8].push({ kind: 'glow', x: cx, y: cy, r: cr, color: '#c07dff', speed: 0.6 + R() * 0.4, phase: R() * Math.PI * 2, alpha: 0.08 + R() * 0.08 });
+    for (let i = 0; i < 6; i++) ambientParticles[8].push({ kind: 'mist', x: 0.05 + R() * 0.9, y: 0.78 + R() * 0.14, r: 30 + R() * 20, speed: 0.0002, phase: R() * Math.PI * 2, alpha: 0.05 + R() * 0.04, color: '#b9a8c8', x0: 0.03, x1: 0.97 });
+    for (let i = 0; i < 10; i++) ambientParticles[8].push({ kind: 'spark', x: 0.10 + R() * 0.8, y: 0.35 + R() * 0.35, y0: 0.70, yTop: 0.20, speed: 0.0004 + R() * 0.0004, phase: R() * Math.PI * 2, alpha: 0.15 + R() * 0.3 });
+
+    // --- DETALHES LOCALIZADOS (rodada 10): 2–4 pequenos detalhes animados
+    // por fase, em pontos específicos da imagem (não o cenário todo). Somam
+    // aos efeitos das rodadas 5/6 — nada deles foi tocado. Coordenadas em
+    // frações da imagem, medidas nas imagens em assets/fundo-*.jpg.
+    // Fase 1 Selva: borboletas voando + brilho do sol listrado.
+    for (const [bx, by, bc] of [[0.30, 0.62, '#ffe066'], [0.55, 0.70, '#ffb3d9'], [0.75, 0.58, '#b3e6ff']]) ambientParticles[1].push({ kind: 'butterfly', x: bx, y: by, amp: 0.03, speed: 0.5 + R() * 0.3, phase: R() * Math.PI * 2, color: bc });
+    ambientParticles[1].push({ kind: 'glow', x: 0.66, y: 0.17, r: 90, color: '#ff9a3d', speed: 0.4, phase: 0, alpha: 0.05 });
+    // Fase 2 Base 1: farol vermelho da antena + luz da torre + lampião da barraca.
+    ambientParticles[2].push({ kind: 'beacon', x: 0.905, y: 0.265, r: 26, color: '#ff3b30', period: 1.6, phase: 0 });
+    ambientParticles[2].push({ kind: 'beacon', x: 0.665, y: 0.345, r: 22, color: '#ffd23e', period: 2.2, phase: 1.1 });
+    ambientParticles[2].push({ kind: 'glow', x: 0.365, y: 0.63, r: 26, color: '#ffb347', speed: 0.9, phase: 0.5, alpha: 0.08 });
+    // Fase 3 Cachoeira: arco-íris com brilho variando + gotinhas na névoa + pássaro.
+    ambientParticles[3].push({ kind: 'rainbow', x: 0.70, y: 0.82, r: 0.30, phase: 0 });
+    for (let i = 0; i < 6; i++) ambientParticles[3].push({ kind: 'droplet', x: 0.42 + i * 0.036, y: 0.82, y0: 0.82, yTop: 0.60, speed: 0.0004 + R() * 0.0003, phase: R() * Math.PI * 2, size: 2 + R() * 1.5 });
+    ambientParticles[3].push({ kind: 'bird', screen: true, y: 0.12, speed: 0.03, phase: 0.2, size: 6 });
+    // Fase 4 Base 2: luzes laranja nos topos das chaminés + vapor de válvula.
+    for (const [cx, cy, cp] of [[0.245, 0.150, 1.4], [0.745, 0.305, 1.9], [0.615, 0.295, 2.3]]) ambientParticles[4].push({ kind: 'beacon', x: cx, y: cy, r: 18, color: '#ff8c1a', period: cp, phase: R() * Math.PI * 2 });
+    ambientParticles[4].push({ kind: 'steam', x: 0.70, y: 0.585, y0: 0.585, yTop: 0.42, x0: 0.70, r: 12, speed: 0.0005, phase: 0, alpha: 0.06, color: '#c8c4d8' });
+    // Fase 5 Campo de Neve: lampião aceso na cabana + flocos grandes e lentos.
+    ambientParticles[5].push({ kind: 'glow', x: 0.36, y: 0.68, r: 18, color: '#ffcf6e', speed: 0.7, phase: 0, alpha: 0.12 });
+    for (let i = 0; i < 6; i++) ambientParticles[5].push({ kind: 'snow', screen: true, x: R() * CANVAS_WIDTH, y: R(), size: 5 + R() * 2, speed: 0.0004 + R() * 0.0003, phase: R() * Math.PI * 2, alpha: 0.5 + R() * 0.3 });
+    // Fase 6 Zona de Energia: arco elétrico entre as torres + luzes dos painéis.
+    ambientParticles[6].push({ kind: 'arc', x1: 0.28, y1: 0.12, x2: 0.72, y2: 0.12, period: 7.0, phase: 0 });
+    ambientParticles[6].push({ kind: 'beacon', x: 0.015, y: 0.63, r: 10, color: '#b678ff', period: 1.8, phase: 0 });
+    ambientParticles[6].push({ kind: 'beacon', x: 0.965, y: 0.47, r: 10, color: '#b678ff', period: 2.4, phase: 1.3 });
+    // Fase 7 Hangar: luz vermelha no portão + reflexo se movendo no chão.
+    ambientParticles[7].push({ kind: 'beacon', x: 0.49, y: 0.28, r: 16, color: '#ff3b30', period: 1.8, phase: 0 });
+    ambientParticles[7].push({ kind: 'beacon', x: 0.86, y: 0.28, r: 16, color: '#ff3b30', period: 2.6, phase: 1.0 });
+    ambientParticles[7].push({ kind: 'reflection', x: 0.55, y: 0.63, len: 0.22, speed: 0.25, phase: 0, color: '#9fc4e8' });
+    // Fase 8 Fortaleza: luzes das garitas (amarelo/vermelho, alternadas) +
+    // tocha na muralha + brilho na ponta do cristal central.
+    ambientParticles[8].push({ kind: 'beacon', x: 0.13, y: 0.20, r: 20, color: '#ffd23e', period: 1.5, phase: 0 });
+    ambientParticles[8].push({ kind: 'beacon', x: 0.86, y: 0.20, r: 20, color: '#ff3b30', period: 2.1, phase: 1.6 });
+    ambientParticles[8].push({ kind: 'flame', x: 0.36, y: 0.58, r: 14, color: '#ff8c1a', speed: 7, phase: 0 });
+    ambientParticles[8].push({ kind: 'glow', x: 0.50, y: 0.235, r: 22, color: '#d9a0ff', speed: 0.8, phase: 0, alpha: 0.10 });
+}
+
+function updateAmbientParticle(p, time) {
+    switch (p.kind) {
+        case 'leaf':
+            p.y += p.speed;
+            p.x += Math.sin(time * 0.9 + p.phase) * p.sway;
+            if (p.y > 0.95) { p.y = 0.02; p.x = 0.05 + Math.random() * 0.9; }
+            break;
+        case 'mist':
+            p.x += p.speed;
+            if (p.x > p.x1) p.x = p.x0;
+            break;
+        case 'smoke':
+        case 'steam':
+            p.y -= p.speed;
+            p.x += Math.sin(time * 0.5 + p.phase) * 0.0001;
+            if (p.y < p.yTop) { p.y = p.y0; p.x = p.x0 + (Math.random() - 0.5) * 0.01; }
+            break;
+        case 'snow':
+            p.y += p.speed;
+            p.x += Math.sin(time * 1.2 + p.phase) * 0.6;
+            if (p.y > 1.02) { p.y = -0.01; p.x = Math.random() * CANVAS_WIDTH; }
+            if (p.x < -4) p.x = CANVAS_WIDTH + 4;
+            if (p.x > CANVAS_WIDTH + 4) p.x = -4;
+            break;
+        case 'dust':
+            p.x += Math.sin(time * 0.4 + p.phase) * 0.0002;
+            p.y -= 0.0001;
+            if (p.y < 0.28) p.y = 0.62;
+            break;
+        case 'spark':
+            p.y -= p.speed;
+            if (p.y < p.yTop) { p.y = p.y0; p.x = 0.10 + Math.random() * 0.8; }
+            break;
+        case 'droplet':
+            // Gotinha subindo na névoa da cachoeira: sobe reto e volta à base.
+            p.y -= p.speed;
+            if (p.y < p.yTop) p.y = p.y0;
+            break;
+        default:
+            break; // sway, swayFan, swayCurve, swayDown, beam, glow, orb, window, flash, lamp, aurora: só o tempo move
+    }
+}
+
+function drawAmbientParticle(p, x0, time, bgW, bgH) {
+    const sx = p.screen ? p.x : x0 + p.x * bgW;
+    const sy = p.y * bgH;
+    switch (p.kind) {
+        case 'leaf':
+        case 'snow': {
+            ctx.globalAlpha = p.alpha;
+            ctx.fillStyle = p.kind === 'snow' ? '#ffffff' : p.color;
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.size, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'mist': {
+            const a = p.alpha * (0.7 + 0.3 * Math.sin(time * 0.6 + p.phase));
+            const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, p.r);
+            g.addColorStop(0, hexA(p.color, a));
+            g.addColorStop(1, hexA(p.color, 0));
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'smoke':
+        case 'steam': {
+            // Some ao subir (a fumaça se dissipa).
+            const fade = Math.max(0.15, 1 - (p.y0 - p.y) / (p.y0 - p.yTop));
+            const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, p.r);
+            g.addColorStop(0, hexA(p.color, p.alpha * fade));
+            g.addColorStop(1, hexA(p.color, 0));
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'aurora': {
+            const a = p.alpha * (0.6 + 0.4 * Math.sin(time * p.speed + p.phase));
+            const g = ctx.createLinearGradient(0, 0, CANVAS_WIDTH, 0);
+            g.addColorStop(0, 'rgba(80, 255, 160, 0)');
+            g.addColorStop(0.25, `rgba(80, 255, 160, ${a})`);
+            g.addColorStop(0.5, `rgba(160, 80, 255, ${a * 0.8})`);
+            g.addColorStop(0.75, `rgba(80, 255, 160, ${a})`);
+            g.addColorStop(1, 'rgba(160, 80, 255, 0)');
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.fillRect(0, sy, CANVAS_WIDTH, p.h * bgH);
+            break;
+        }
+        case 'sway': {
+            const tip = Math.sin(time * p.speed + p.phase) * p.amp;
+            ctx.globalAlpha = p.alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.w;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + tip, sy - p.len * bgH);
+            ctx.stroke();
+            break;
+        }
+        case 'swayFan': {
+            const tip = Math.sin(time * p.speed + p.phase) * p.amp;
+            const lenPx = p.len * bgH;
+            ctx.globalAlpha = p.alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.w;
+            for (let k = -1; k <= 1; k++) {
+                ctx.beginPath();
+                ctx.moveTo(sx, sy);
+                ctx.lineTo(sx + k * p.spread + tip, sy - lenPx * (1 - 0.15 * Math.abs(k)));
+                ctx.stroke();
+            }
+            break;
+        }
+        case 'swayCurve': {
+            const sway = Math.sin(time * p.speed + p.phase) * p.amp;
+            const yTop = p.y0 * bgH;
+            const yBot = p.y1 * bgH;
+            const midY = (yTop + yBot) / 2;
+            ctx.globalAlpha = p.alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.w;
+            ctx.beginPath();
+            ctx.moveTo(sx, yTop);
+            ctx.quadraticCurveTo(sx + sway * 0.5, midY, sx + sway, yBot);
+            ctx.stroke();
+            break;
+        }
+        case 'swayDown': {
+            const tip = Math.sin(time * p.speed + p.phase) * p.amp;
+            const lenPx = p.len * bgH;
+            ctx.globalAlpha = p.alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.w;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + tip, sy + lenPx);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(sx + tip, sy + lenPx, 4, 0, Math.PI * 2);
+            ctx.stroke();
+            break;
+        }
+        case 'beam': {
+            const ang = p.baseAngle + Math.sin(time * p.speed + p.phase) * 0.10;
+            const lenPx = p.len * bgH;
+            const fx = sx + Math.cos(ang) * lenPx;
+            const fy = sy + Math.sin(ang) * lenPx;
+            const px = -Math.sin(ang), py = Math.cos(ang);
+            const g = ctx.createLinearGradient(sx, sy, fx, fy);
+            g.addColorStop(0, 'rgba(255, 240, 170, 0.10)');
+            g.addColorStop(1, 'rgba(255, 240, 170, 0)');
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.moveTo(sx + px * 4, sy + py * 4);
+            ctx.lineTo(fx + px * p.width / 2, fy + py * p.width / 2);
+            ctx.lineTo(fx - px * p.width / 2, fy - py * p.width / 2);
+            ctx.lineTo(sx - px * 4, sy - py * 4);
+            ctx.closePath();
+            ctx.fill();
+            break;
+        }
+        case 'glow':
+        case 'orb': {
+            const pulse = 0.65 + 0.35 * Math.sin(time * p.speed + p.phase);
+            const bob = p.kind === 'orb' ? Math.sin(time * 0.7 + p.phase) * 0.008 * bgH : 0;
+            const g = ctx.createRadialGradient(sx, sy + bob, 0, sx, sy + bob, p.r);
+            g.addColorStop(0, hexA(p.color, p.alpha * pulse));
+            g.addColorStop(1, hexA(p.color, 0));
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, sy + bob, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            if (p.kind === 'orb') {
+                ctx.globalAlpha = 0.5 * pulse;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(sx, sy + bob, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            break;
+        }
+        case 'lamp': {
+            const swayX = Math.sin(time * p.speed + p.phase) * p.amp;
+            const pulse = 0.8 + 0.2 * Math.sin(time * 0.9 + p.phase);
+            const g = ctx.createRadialGradient(sx + swayX, sy, 0, sx + swayX, sy, p.r);
+            g.addColorStop(0, hexA(p.color, p.alpha * pulse));
+            g.addColorStop(1, hexA(p.color, 0));
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx + swayX, sy, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'window': {
+            ctx.globalAlpha = 0.10 + 0.30 * Math.max(0, Math.sin(time * p.speed + p.phase));
+            ctx.fillStyle = p.color;
+            ctx.fillRect(sx - p.w / 2, sy - p.h / 2, p.w, p.h);
+            break;
+        }
+        case 'flash': {
+            if (((time + p.phase) % p.period) < 0.18) {
+                ctx.globalAlpha = 0.22;
+                ctx.strokeStyle = '#bfe6ff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                p.pts.forEach(([fx, fy], i) => {
+                    const px = x0 + fx * bgW, py = fy * bgH;
+                    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                });
+                ctx.stroke();
+            }
+            break;
+        }
+        case 'dust': {
+            ctx.globalAlpha = p.alpha * (0.5 + 0.5 * Math.sin(time * p.speed + p.phase));
+            ctx.fillStyle = '#ffe9b0';
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.size, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'spark': {
+            ctx.globalAlpha = p.alpha * (0.4 + 0.6 * Math.max(0, Math.sin(time * 1.5 + p.phase)));
+            ctx.fillStyle = '#e0b3ff';
+            ctx.beginPath();
+            ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+        case 'beacon': {
+            // Luz de garita/farol/antena piscando: brilha forte, apaga, brilha.
+            const b = 0.5 + 0.5 * Math.sin((time / p.period) * Math.PI * 2 + p.phase);
+            const br = p.r * (0.6 + 0.6 * b);
+            const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, br);
+            g.addColorStop(0, p.color);
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.globalAlpha = 0.15 + 0.55 * b;
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.arc(sx, sy, br, 0, Math.PI * 2); ctx.fill();
+            ctx.globalAlpha = 0.35 + 0.65 * b;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.arc(sx, sy, Math.max(2, p.r * 0.18), 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'butterfly': {
+            // Borboleta: voa em laço (seno duplo) e bate as asas.
+            const bx = sx + Math.sin(time * p.speed + p.phase) * 0.05 * bgW;
+            const by = sy + Math.cos(time * p.speed * 1.3 + p.phase) * p.amp * bgH;
+            const flap = Math.sin(time * 14 + p.phase) * 0.7;
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = p.color;
+            for (const s of [-1, 1]) {
+                ctx.beginPath();
+                ctx.ellipse(bx + s * 3, by - flap * 3, 4, 6 * (0.5 + 0.5 * Math.abs(flap) + 0.2), s * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#20202a';
+            ctx.beginPath(); ctx.arc(bx, by, 1.5, 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'rainbow': {
+            // Arco-íris: 4 arcos finos, brilho variando com o tempo.
+            ctx.globalAlpha = 0.10 + 0.08 * Math.sin(time * 0.8 + p.phase);
+            const colors = ['#ff5b5b', '#ffd23e', '#7dff6e', '#5bc8ff'];
+            for (let i = 0; i < 4; i++) {
+                ctx.strokeStyle = colors[i];
+                ctx.lineWidth = 5;
+                ctx.beginPath(); ctx.arc(sx, sy, p.r * bgH - i * 7, Math.PI, 2 * Math.PI); ctx.stroke();
+            }
+            break;
+        }
+        case 'droplet': {
+            // Gotinha subindo na névoa: ponto claro que pulsa ao subir.
+            ctx.globalAlpha = 0.25 + 0.45 * Math.sin(time * 3 + p.phase + p.y * 20);
+            ctx.fillStyle = '#d8ecff';
+            ctx.beginPath(); ctx.arc(sx, sy, p.size, 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'bird': {
+            // Pássaro cruzando o céu (screen): voa da esquerda para a direita.
+            const bx = (((time * p.speed + p.phase) % 1.2) - 0.1) * bgW;
+            const by = p.y * bgH + Math.sin(time * 1.5 + p.phase) * 6;
+            const flap = Math.sin(time * 10 + p.phase) * 4;
+            ctx.globalAlpha = 0.7;
+            ctx.strokeStyle = '#20202a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(bx - 8, by - flap); ctx.lineTo(bx, by); ctx.lineTo(bx + 8, by - flap);
+            ctx.stroke();
+            break;
+        }
+        case 'arc': {
+            // Arco elétrico entre duas torres: dispara de vez em quando.
+            if (((time + p.phase) % p.period) < 0.25) {
+                const ax = x0 + p.x1 * bgW, ay = p.y1 * bgH;
+                const bx = x0 + p.x2 * bgW, by = p.y2 * bgH;
+                ctx.globalAlpha = 0.7;
+                ctx.strokeStyle = '#c07dff';
+                ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.moveTo(ax, ay);
+                for (let i = 1; i < 5; i++) {
+                    const t = i / 5;
+                    const mx = ax + (bx - ax) * t;
+                    const my = ay + (by - ay) * t + Math.sin(time * 31 + i * 3.7) * 6;
+                    ctx.lineTo(mx, my);
+                }
+                ctx.lineTo(bx, by); ctx.stroke();
+                ctx.globalAlpha = 0.35;
+                ctx.strokeStyle = '#e8d0ff';
+                ctx.lineWidth = 8;
+                ctx.stroke();
+            }
+            break;
+        }
+        case 'flame': {
+            // Chama de tocha na muralha: brilho laranja tremeluzindo.
+            const fl = 1 + 0.25 * Math.sin(time * p.speed + p.phase) + 0.12 * Math.sin(time * p.speed * 2.7 + p.phase * 2);
+            const fg = ctx.createRadialGradient(sx, sy, 0, sx, sy, p.r * fl);
+            fg.addColorStop(0, 'rgba(255, 220, 120, 0.9)');
+            fg.addColorStop(0.45, p.color);
+            fg.addColorStop(1, 'rgba(255, 100, 20, 0)');
+            ctx.globalAlpha = 0.75;
+            ctx.fillStyle = fg;
+            ctx.beginPath(); ctx.ellipse(sx, sy, p.r * 0.55 * fl, p.r * fl, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = '#fff3c4';
+            ctx.beginPath(); ctx.ellipse(sx, sy - p.r * 0.2, p.r * 0.2, p.r * 0.4 * fl, 0, 0, Math.PI * 2); ctx.fill();
+            break;
+        }
+        case 'reflection': {
+            // Reflexo se movendo no chão do hangar: faixa clara que desliza.
+            const rx = sx + Math.sin(time * p.speed + p.phase) * 0.04 * bgW;
+            ctx.globalAlpha = 0.08 + 0.05 * Math.sin(time * 1.2 + p.phase);
+            ctx.strokeStyle = p.color || '#9fc4e8';
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(rx - p.len * bgW / 2, sy); ctx.lineTo(rx + p.len * bgW / 2, sy); ctx.stroke();
+            break;
+        }
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawAmbientLife() {
+    if (!renderEffects) return;
+    initAmbientLife();
+    const parts = ambientParticles[gameState.currentPhase];
+    if (!parts || parts.length === 0) return;
+    const bgH = CANVAS_HEIGHT - (frameHeight * scale) - 20;
+    const bgW = CANVAS_WIDTH;
+    const time = (frameNow || 0) * 0.001;
+    for (const p of parts) updateAmbientParticle(p, time);
+    ctx.save();
+    // Efeitos atmosféricos de tela cheia (neve, aurora): uma só vez.
+    for (const p of parts) {
+        if (p.screen) drawAmbientParticle(p, 0, time, bgW, bgH);
+    }
+    // Efeitos grudados na imagem: por tile, como o fundo e a cachoeira.
+    const numRepeats = Math.ceil(CANVAS_WIDTH / bgW) + 2;
+    for (let i = -1; i < numRepeats; i++) {
+        const x0 = (backgroundX % bgW) + (i * bgW);
+        if (x0 > CANVAS_WIDTH || x0 + bgW < 0) continue;
+        for (const p of parts) {
+            if (!p.screen) drawAmbientParticle(p, x0, time, bgW, bgH);
+        }
+    }
+    ctx.restore();
+}
+
+// Scanlines leves (efeito CRT de fliperama) por cima de tudo.
+// Desligam junto com renderEffects.
+function drawScanlines() {
+    if (!renderEffects) return;
+    ctx.save();
+    ctx.globalAlpha = 0.05;
+    ctx.fillStyle = '#000000';
+    for (let y = 0; y < CANVAS_HEIGHT; y += 4) {
+        ctx.fillRect(0, y, CANVAS_WIDTH, 1);
+    }
+    ctx.restore();
 }
 
 // === NOVAS FUNÇÕES PARA ANIMAÇÕES ESPECIAIS ===
@@ -2162,9 +3238,10 @@ function shootUp() {
     }
     const playerCenterX = posX + (frameWidth * scale) / 2;
     const playerCenterY = posY + (frameHeight * scale) / 4; // Mais alto para tiro vertical
-    
-    // Tiro direto para cima
-    createBullet(playerCenterX, playerCenterY, 0, -weapon.speed, weapon, 'vertical');
+
+    // Tiro direto para cima, nascendo na boca da arma acima dela (rodada 10):
+    // antes nascia no centro do sprite e aparecia atrás dela.
+    createBullet(playerCenterX, posY - 6, 0, -weapon.speed, weapon, 'vertical');
     
     // Consumo de munição (1 tiro vertical)
     if (typeof weapon.ammo === 'number') {
@@ -2288,6 +3365,22 @@ function getSpecialSpriteLayout(animName) {
     return { drawX: centerX - visibleCenterX, drawY: posY + collisionHeight - metric.footY * spriteScale, drawSize };
 }
 
+// Recorte visível da animação atual da jogadora (mesma tabela dos inimigos,
+// rodada 14). Para 'shoot', o recorte depende da direção do tiro
+// (bloco = shootFrameStart / 8; ordem: cima, cima-direita, direita,
+// baixo-direita, baixo, baixo-esquerda, esquerda, cima-esquerda).
+// Devolve null quando a animação não tem recorte medido — nesse caso o
+// desenho usa o quadro inteiro, como antes.
+function getPlayerSpriteCrop() {
+    if (currentAnim === 'shoot') {
+        const dirCrops = ['shoot_up', 'shoot_up_right', 'shoot_right', 'shoot_down_right', 'shoot_down', 'shoot_down_left', 'shoot_left', 'shoot_up_left'];
+        const block = Math.floor(shootFrameStart / 8) % 8;
+        return ENEMY_SPRITE_CROP[dirCrops[block]] || ENEMY_SPRITE_CROP.shoot;
+    }
+    if (currentAnim === 'weapon_attack_sequence') return ENEMY_SPRITE_CROP.attack;
+    return ENEMY_SPRITE_CROP[currentAnim] || null;
+}
+
 function drawPlayer() {
     const anim = animations[currentAnim];
     if (!anim) return;
@@ -2302,12 +3395,29 @@ function drawPlayer() {
             : actionFrameIndex;
         const image = anim.frames[frameOffset + frameIndexInGroup];
         if (image?.complete && image.naturalWidth > 0) {
-            // Todos os sprites ficam com 224 px de altura visível e os pés
-            // na mesma linha. Isso corrige o Shoot (155x158) sem distorção.
+            // Rodada 14: desenha o RECORTE visível da animação, não o quadro
+            // inteiro (256×256). Antes, o quadro inteiro virava uma caixa
+            // fixa de 110×110 e o conteúdo real variava de 77 px (walk) a
+            // 250 px (tiro na diagonal) — a personagem dobrava de largura
+            // ao trocar de animação e parecia um poste ao andar ("fininha").
+            // Agora a largura desenhada é proporcional ao recorte real, os
+            // pés ancoram no chão e o conteúdo centra na caixa de colisão,
+            // igual ao desenho dos inimigos/chefona. O raio de energia fica
+            // dentro do recorte (união por direção) e não é cortado.
+            const crop = getPlayerSpriteCrop();
             const targetVisibleHeight = PLAYER_RENDER_CONFIG.visual.targetVisibleHeight;
-            const ratio = image.naturalWidth / image.naturalHeight;
-            const drawW = targetVisibleHeight * ratio;
-            const drawH = targetVisibleHeight;
+            const refSize = PLAYER_RENDER_CONFIG.visual.referenceFrameSize;
+            let sx = 0, sy = 0, sw = image.naturalWidth, sh = image.naturalHeight;
+            let drawW, drawH;
+            if (crop) {
+                sx = crop.x; sy = crop.y; sw = crop.w; sh = crop.h;
+                const cropScale = targetVisibleHeight / refSize;
+                drawW = sw * cropScale; drawH = sh * cropScale;
+            } else {
+                const ratio = image.naturalWidth / image.naturalHeight;
+                drawW = targetVisibleHeight * ratio;
+                drawH = targetVisibleHeight;
+            }
             const x = centerX - drawW / 2;
             const y = posY + collisionHeight - drawH;
             ctx.save();
@@ -2315,9 +3425,9 @@ function drawPlayer() {
             if (currentAnim !== 'shoot' && !facingRight) {
                 ctx.translate(centerX, 0);
                 ctx.scale(-1, 1);
-                ctx.drawImage(image, -drawW / 2, y, drawW, drawH);
+                ctx.drawImage(image, sx, sy, sw, sh, -drawW / 2, y, drawW, drawH);
             } else {
-                ctx.drawImage(image, x, y, drawW, drawH);
+                ctx.drawImage(image, sx, sy, sw, sh, x, y, drawW, drawH);
             }
             ctx.restore();
         }
@@ -2326,17 +3436,22 @@ function drawPlayer() {
         if (image?.complete && image.naturalWidth > 0) {
             const layout = anim.type === 'sprite' ? getSpecialSpriteLayout(currentAnim) : null;
             const targetVisibleHeight = PLAYER_RENDER_CONFIG.visual.targetVisibleHeight;
-            const w = layout?.drawSize ?? image.naturalWidth * targetVisibleHeight / image.naturalHeight;
-            const h = layout?.drawSize ?? targetVisibleHeight;
+            // Sequência de ataque (rodada 14): usa o recorte medido (attack),
+            // igual ao Shoot da frente — antes desenhava o quadro inteiro.
+            const atkCrop = (anim.type === 'sequence' && currentAnim === 'weapon_attack_sequence') ? ENEMY_SPRITE_CROP.attack : null;
+            const w = layout?.drawSize ?? (atkCrop ? atkCrop.w * targetVisibleHeight / PLAYER_RENDER_CONFIG.visual.referenceFrameSize : image.naturalWidth * targetVisibleHeight / image.naturalHeight);
+            const h = layout?.drawSize ?? (atkCrop ? atkCrop.h * targetVisibleHeight / PLAYER_RENDER_CONFIG.visual.referenceFrameSize : targetVisibleHeight);
             const x = layout?.drawX ?? (centerX - w / 2);
             const y = layout?.drawY ?? (posY + collisionHeight - h);
             ctx.save();
             if (!facingRight) {
                 ctx.translate(centerX, 0);
                 ctx.scale(-1, 1);
-                ctx.drawImage(image, -(x - centerX) - w, y, w, h);
+                if (atkCrop) ctx.drawImage(image, atkCrop.x, atkCrop.y, atkCrop.w, atkCrop.h, -(x - centerX) - w, y, w, h);
+                else ctx.drawImage(image, -(x - centerX) - w, y, w, h);
             } else {
-                ctx.drawImage(image, x, y, w, h);
+                if (atkCrop) ctx.drawImage(image, atkCrop.x, atkCrop.y, atkCrop.w, atkCrop.h, x, y, w, h);
+                else ctx.drawImage(image, x, y, w, h);
             }
             ctx.restore();
         }
@@ -2349,6 +3464,20 @@ function drawPlayer() {
             collisionWidth, collisionHeight);
         ctx.restore();
     }
+    // Marcador "VOCÊ": a jogadora é idêntica aos inimigos — a seta evita
+    // perder a personagem no meio do enxame.
+    const headTopY = posY + collisionHeight - PLAYER_RENDER_CONFIG.visual.targetVisibleHeight;
+    const markerBob = Math.sin((frameNow || 0) * 0.006) * 2;
+    ctx.save();
+    ctx.font = 'bold 11px Arial';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.strokeText('▼ VOCÊ', centerX, headTopY - 14 + markerBob);
+    ctx.fillStyle = '#00E5FF';
+    ctx.fillText('▼ VOCÊ', centerX, headTopY - 14 + markerBob);
+    ctx.restore();
+
     if (chainWeaponActive) drawChainEffect();
     if (shootingUp) drawShootingUpEffect();
 }
@@ -2425,6 +3554,8 @@ function getAimAnglePreview() {
 }
 
 function drawAimIndicator() {
+    // Recolhido por padrão (tecla G ou clique no título do painel reabre).
+    if (!aimIndicatorVisible) return;
     // Mostrar apenas quando estiver com arma
     if (!hasWeapon || weaponType === 'none') return;
 
@@ -2564,6 +3695,108 @@ function updateAnimationState() {
     }
 }
 
+// === SISTEMA DE AVISOS NA TELA (banners + textos flutuantes) ===
+const banners = []; // { text, subtext, timer, maxTimer }
+function showBanner(text, subtext = '', duration = 150) {
+    banners.push({ text, subtext, timer: duration, maxTimer: duration });
+    if (banners.length > 3) banners.shift();
+}
+function updateBanners() {
+    for (let i = banners.length - 1; i >= 0; i--) {
+        banners[i].timer--;
+        if (banners[i].timer <= 0) banners.splice(i, 1);
+    }
+}
+function drawBanners() {
+    if (banners.length === 0) return;
+    ctx.save();
+    ctx.textAlign = 'center';
+    banners.forEach((banner, index) => {
+        const fade = Math.min(1, banner.timer / 30);
+        const y = CANVAS_HEIGHT * 0.3 + index * 56;
+        ctx.globalAlpha = fade;
+        ctx.font = 'bold 34px Arial';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.lineWidth = 6;
+        ctx.strokeText(banner.text, CANVAS_WIDTH / 2, y);
+        ctx.fillStyle = '#FFD700';
+        ctx.fillText(banner.text, CANVAS_WIDTH / 2, y);
+        if (banner.subtext) {
+            ctx.font = '16px Arial';
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+            ctx.lineWidth = 4;
+            ctx.strokeText(banner.subtext, CANVAS_WIDTH / 2, y + 26);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(banner.subtext, CANVAS_WIDTH / 2, y + 26);
+        }
+    });
+    ctx.restore();
+}
+
+const floatingTexts = []; // { x, y, text, color, timer, maxTimer }
+function addFloatingText(x, y, text, color = '#FFD700') {
+    floatingTexts.push({ x, y, text, color, timer: 90, maxTimer: 90 });
+    if (floatingTexts.length > 24) floatingTexts.shift();
+}
+function updateFloatingTexts() {
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i];
+        ft.y -= 0.7;
+        ft.timer--;
+        if (ft.timer <= 0) floatingTexts.splice(i, 1);
+    }
+}
+function drawFloatingTexts() {
+    if (floatingTexts.length === 0) return;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 14px Arial';
+    for (const ft of floatingTexts) {
+        ctx.globalAlpha = Math.min(1, ft.timer / 30);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.lineWidth = 4;
+        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.restore();
+}
+
+// Dano ao jogador vindo de qualquer fonte (bala, bomba ou contato).
+// Centraliza: contador de tiros, invencibilidade, som, animação e morte.
+function applyPlayerDamage(amount) {
+    // Guarda: sem dano durante a animação de morte nem após o Game Over.
+    // Sem ela, dano contínuo drenava as vidas até valores negativos e
+    // reiniciava a animação de morte sem fim, adiando o Game Over para
+    // sempre (jogadora sumida, sem respawn e sem tela de Game Over).
+    if (gameState.gameOver) return;
+    if (isInSpecialAnim && currentAnim === 'death') return;
+    gameState.hitsReceived++;
+    playerHealth -= amount;
+    invulnerable = true;
+    invulnerableTime = 120; // 2s de invencibilidade (cobre o ~1s pedido)
+    playSound('playerHit', 200, 400);
+    startSpecialAnimation('hit');
+    if (playerHealth <= 0 || gameState.hitsReceived >= getPhaseMaxHits()) {
+        gameState.lives--;
+        if (gameState.lives < 0) gameState.lives = 0;
+        if (gameState.lives <= 0) {
+            startSpecialAnimation('death', 'idle');
+            gameState.gameOver = true;
+            playSound('gameOver', 150, 1000);
+        } else {
+            startSpecialAnimation('death', 'idle');
+            playerHealth = 100;
+            gameState.hitsReceived = 0;
+            weaponType = 'normal'; // Perde power-ups
+            // Renasce no início da tela, com proteção breve.
+            posX = 100;
+            velocityY = 0;
+            showBanner('VOCÊ MORREU!', 'Você perdeu uma vida — cuidado, eles continuam vindo!');
+        }
+    }
+}
+
 // Verificar colisões
 function checkCollisions() {
     const playerRect = {
@@ -2613,7 +3846,11 @@ function checkCollisions() {
                 bullet.x + bullet.size > playerRect.x &&
                 bullet.y < playerRect.y + playerRect.height &&
                 bullet.y + bullet.size > playerRect.y) {
-                
+
+                // Impacto do tiro do Muse: explosão roxa no ponto do acerto
+                // (vale também quando o escudo absorve o tiro).
+                if (bullet.isMuse) createMuseImpactBurst(bullet.x, bullet.y);
+
                 // === VERIFICAR ESCUDO PRIMEIRO ===
                 // Prioridade: Escudo inicial > Escudo normal
                 if (initialShieldActive || (shieldActive && shieldEnergy > 0)) {
@@ -2649,49 +3886,42 @@ function checkCollisions() {
                     continue; // Pular para próxima bala, esse tiro foi bloqueado
                 }
                 
-                // === NOVO SISTEMA DE RESISTÊNCIA A TIROS ===
-                gameState.hitsReceived++;
-                
-                // Determinar quantos tiros são necessários para morrer baseado na fase
+                // === DANO DE BALA INIMIGA (centralizado em applyPlayerDamage) ===
                 const maxHits = getPhaseMaxHits();
-                
+
                 // Calcular dano baseado na resistência da fase
                 let actualDamage = bullet.damage;
                 if (gameState.currentPhase > 1) {
                     // A resistência cresce gradualmente a cada área, sem o salto extremo da antiga fase 2.
                     actualDamage = Math.max(1, Math.ceil(100 / maxHits));
                 }
-                
-                playerHealth -= actualDamage;
+
                 bullets.splice(i, 1);
-                invulnerable = true;
-                invulnerableTime = 120; // 2 segundos de invulnerabilidade
-                
-                // Som e animação de impacto ao receber dano.
-                playSound('playerHit', 200, 400);
-                startSpecialAnimation('hit');
-                
+                applyPlayerDamage(actualDamage);
+
                 // Log para debug
                 console.log(`Fase ${gameState.currentPhase}: Tiro ${gameState.hitsReceived}/${maxHits}, Vida: ${playerHealth}`);
-                
-                if (playerHealth <= 0 || gameState.hitsReceived >= maxHits) {
-                    gameState.lives--;
-                    if (gameState.lives <= 0) {
-                        startSpecialAnimation('death', 'idle');
-                        gameState.gameOver = true;
-                        playSound('gameOver', 150, 1000);
-                    } else {
-                        // A animação de queda é exibida ao perder uma vida; depois retorna ao jogo.
-                        startSpecialAnimation('death', 'idle');
-                        playerHealth = 100;
-                        gameState.hitsReceived = 0; // Resetar contador de tiros
-                        weaponType = 'normal'; // Perde power-ups
-                    }
-                }
             }
         }
     }
     
+    // Colisão jogador vs inimigos (contato): encostar também machuca — mais
+    // que a bala (10/15/20 de energia), mas a invencibilidade de 2s impede
+    // que o enxame drene a vida em segundos.
+    if (!invulnerable) {
+        for (const enemy of enemies) {
+            if (enemy.isDying) continue;
+            const ew = enemy.w || enemy.size;
+            const eh = enemy.h || enemy.size;
+            if (playerRect.x < enemy.x + ew && playerRect.x + playerRect.width > enemy.x &&
+                playerRect.y < enemy.y + eh && playerRect.y + playerRect.height > enemy.y) {
+                const contactDamage = enemy.isBoss ? 20 : (enemy.type === 'robot' ? 15 : 10);
+                applyPlayerDamage(contactDamage);
+                break;
+            }
+        }
+    }
+
     // Colisão jogador vs power-ups
     for (let i = powerups.length - 1; i >= 0; i--) {
         const powerup = powerups[i];
@@ -2700,30 +3930,30 @@ function checkCollisions() {
             powerup.y < playerRect.y + playerRect.height &&
             powerup.y + powerup.size > playerRect.y) {
             
-            // Coletou power-up
+            // Coletou power-up (com aviso na tela e texto flutuante)
             switch(powerup.type) {
                 case 'normal':
                 case 'spread':
                 case 'laser':
                 case 'machine':
-                    weaponType = powerup.type;
-                    // Recarregar munição padrão ao pegar arma
-                    if (weapons[weaponType] && typeof weapons[weaponType].ammo === 'number') {
-                        weapons[weaponType].currentAmmo = weapons[weaponType].ammo;
-                    }
+                    equipWeapon(powerup.type);
+                    addFloatingText(powerup.x, powerup.y - 10, weapons[powerup.type].description + '!', '#FFD700');
                     break;
                 case 'health':
                     playerHealth = Math.min(100, playerHealth + 50);
+                    addFloatingText(powerup.x, powerup.y - 10, '+50 VIDA', '#00FF00');
                     break;
-        case 'life':
-            gameState.lives++;
-            break;
-        case 'bomb':
-            // Coletar bomba (máximo 5)
-            if (bombCount < maxBombs) {
-                bombCount++;
-            }
-            break;
+                case 'life':
+                    gameState.lives++;
+                    addFloatingText(powerup.x, powerup.y - 10, '+1 VIDA', '#FF6B6B');
+                    break;
+                case 'bomb':
+                    // Coletar bomba (máximo 10)
+                    if (bombCount < maxBombs) {
+                        bombCount++;
+                    }
+                    addFloatingText(powerup.x, powerup.y - 10, '+1 BOMBA', '#FF8800');
+                    break;
             }
             
             gameState.score += 50;
@@ -2736,57 +3966,297 @@ function checkCollisions() {
 }
 
 // Desenhar balas
-function drawBullets() {
+// Balas da jogadora são desenhadas DEPOIS dela (drawBullets(true) no
+// gameLoop, por cima dela e dos inimigos): antes eram desenhadas antes e
+// ficavam por baixo do sprite — o tiro aparecia atrás dela. As balas
+// inimigas continuam desenhadas antes (drawBullets() sem argumento).
+function drawBullets(playerOnly = false) {
+    const time = (frameNow || 0) * 0.001;
     for (const bullet of bullets) {
+        // Passe das balas inimigas (antes da jogadora) ou passe dos raios
+        // da jogadora (depois dela, por cima): nunca os dois juntos.
+        if ((bullet.type !== 'enemy') !== playerOnly) continue;
         // Pular balas inimigas (mantêm cor original)
         if (bullet.type === 'enemy') {
+            // Tiro do Muse: rastro luminoso roxo atrás do projétil.
+            if (bullet.isMuse) {
+                ctx.save();
+                const tl = 3.2;
+                const grad = ctx.createLinearGradient(bullet.x - bullet.vx * tl, bullet.y - bullet.vy * tl, bullet.x, bullet.y);
+                grad.addColorStop(0, 'rgba(255, 0, 255, 0)');
+                grad.addColorStop(1, 'rgba(255, 102, 255, 0.9)');
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = Math.max(3, bullet.size * 0.9);
+                ctx.lineCap = 'round';
+                ctx.shadowColor = '#ff00ff';
+                ctx.shadowBlur = renderEffects ? 16 : 0;
+                ctx.beginPath();
+                ctx.moveTo(bullet.x - bullet.vx * tl, bullet.y - bullet.vy * tl);
+                ctx.lineTo(bullet.x, bullet.y);
+                ctx.stroke();
+                ctx.restore();
+            }
             ctx.save();
             ctx.fillStyle = bullet.color;
             ctx.shadowColor = bullet.color;
-            ctx.shadowBlur = renderEffects ? bullet.weaponType === 'nuclear' ? 14 : (bullet.weaponType === 'laser' ? 9 : 5) : 0;
+            ctx.shadowBlur = renderEffects ? (bullet.isMuse ? 24 : bullet.weaponType === 'nuclear' ? 18 : (bullet.weaponType === 'laser' ? 12 : 8)) : 0;
             ctx.beginPath();
             ctx.arc(bullet.x, bullet.y, bullet.size, 0, Math.PI * 2);
+            ctx.fill();
+            // Núcleo claro: a bala inimiga precisa ser vista de longe.
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(bullet.x, bullet.y, Math.max(2, bullet.size * 0.45), 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
             continue;
         }
         
-        // === BALAS DO JOGADOR: AMARELO COM BORDA VERMELHA ===
-        ctx.save();
-        
-        if (bullet.type === 'laser') {
-            // Laser mais largo com efeito especial
-            // Borda vermelha (mais larga)
-            ctx.fillStyle = '#FF0000'; // Vermelho para borda
-            ctx.fillRect(bullet.x - bullet.size/2 - 1, bullet.y - bullet.size/2 - 1, 
-                        bullet.size * 2 + 2, bullet.size + 2);
-            
-            // Centro amarelo
-            ctx.fillStyle = '#FFFF00'; // Amarelo para centro
-            ctx.fillRect(bullet.x - bullet.size/2, bullet.y - bullet.size/2, 
-                        bullet.size * 2, bullet.size);
-        } else {
-            // Bala normal circular com efeito amarelo/vermelho
-            
-            // Borda vermelha (círculo maior)
-            ctx.fillStyle = '#FF0000'; // Vermelho para borda
-            ctx.beginPath();
-            ctx.arc(bullet.x, bullet.y, bullet.size + 1, 0, Math.PI * 2);
-            ctx.fill();
-            
-            // Centro amarelo (círculo menor)
-            ctx.fillStyle = '#FFFF00'; // Amarelo para centro
-            ctx.beginPath();
-            ctx.arc(bullet.x, bullet.y, bullet.size, 0, Math.PI * 2);
-            ctx.fill();
-            
-            // Efeito de brilho no centro (ainda menor)
-            ctx.fillStyle = '#FFFF99'; // Amarelo mais claro para brilho
-            ctx.beginPath();
-            ctx.arc(bullet.x, bullet.y, bullet.size * 0.6, 0, Math.PI * 2);
-            ctx.fill();
+        // === RAIO DE ENERGIA DA JOGADORA (rodada 10) ===
+        if (playerOnly) drawPlayerBeam(bullet, time);
+    }
+}
+
+// === RAIO DE ENERGIA DA JOGADORA (rodada 10) ===
+// Em vez de bolinha amarela com borda vermelha, cada tiro da jogadora é
+// um feixe alongado de energia, no estilo da imagem de referência (raios
+// coloridos e brilhantes). A cor e o estilo vêm da arma (WEAPON_BEAM);
+// só o visual muda — dano, velocidade, tamanho da colisão e comportamento
+// continuam iguais, e os tiros dos inimigos continuam sendo balas com brilho.
+function drawPlayerBeam(bullet, time) {
+    const speed = Math.hypot(bullet.vx, bullet.vy) || 1;
+    const dx = bullet.vx / speed, dy = bullet.vy / speed;
+    const px = -dy, py = dx; // perpendicular ao feixe
+    const beam = WEAPON_BEAM[bullet.weaponKey] || WEAPON_BEAM.normal;
+    const color = bullet.color || beam.color;
+    const len = Math.max(40, Math.min(150, bullet.size * 9)); // feixe longo e inconfundível (rodada 12: antes era 26–110 e sumia na captura)
+    const tx = bullet.x - dx * len, ty = bullet.y - dy * len;
+    const flick = 0.85 + 0.15 * Math.sin(time * 22 + bullet.x * 0.13 + bullet.y * 0.07 + bullet.glowIntensity * 6);
+    const phase = bullet.glowIntensity * 9;
+
+    // Pontos do feixe: reto, ou zigue-zague (relâmpago) para normal/machine,
+    // ou ondulado leve (plasma) para spread/plasma/storm.
+    const pts = [[tx, ty]];
+    const segs = beam.style === 'zigzag' ? 4 : 1;
+    for (let i = 1; i <= segs; i++) {
+        const t = i / segs;
+        let ox = 0, oy = 0;
+        if (beam.style === 'zigzag' && i < segs) {
+            const off = Math.sin(time * 30 + i * 2.4 + phase) * (2.5 + bullet.size * 0.35);
+            ox = px * off; oy = py * off;
+        } else if (beam.style === 'plasma') {
+            const off = Math.sin(time * 12 + i * 1.7 + phase) * 1.5;
+            ox = px * off; oy = py * off;
         }
-        
+        pts.push([tx + dx * len * t + ox, ty + dy * len * t + oy]);
+    }
+
+    // Largura: plasma pulsa, chama tremula mais forte.
+    let wPulse = 1;
+    if (beam.style === 'plasma') wPulse = 1 + 0.25 * Math.sin(time * 9 + phase);
+    if (beam.style === 'flame') wPulse = 1 + 0.35 * Math.sin(time * 17 + phase) + 0.12 * Math.sin(time * 29 + phase * 2);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (renderEffects) { ctx.shadowColor = color; ctx.shadowBlur = 18; }
+    const passes = [
+        { w: bullet.size * 3.0 * flick * wPulse, style: hexA(color, 0.30) },
+        { w: bullet.size * 1.6 * flick * wPulse, style: hexA(color, 0.85) },
+        { w: Math.max(3, bullet.size * 0.7), style: 'rgba(255, 255, 255, 0.95)' }
+    ];
+    for (const pass of passes) {
+        ctx.strokeStyle = pass.style;
+        ctx.lineWidth = pass.w;
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+        ctx.stroke();
+    }
+    // Brilho na ponta (cabeça do raio).
+    ctx.shadowBlur = 0;
+    const hg = ctx.createRadialGradient(bullet.x, bullet.y, 0, bullet.x, bullet.y, bullet.size * 3.0);
+    hg.addColorStop(0, hexA(color, 0.70 * flick));
+    hg.addColorStop(1, hexA(color, 0));
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.arc(bullet.x, bullet.y, bullet.size * 3.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+
+// Chefão final Muse: medalhão animado do Jolly, com brilho roxo/magenta
+// forte e anel neon. O frame troca conforme o estado (idle flutuando,
+// attack ao mirar/atirar, hurt ao levar dano ou ao morrer) e o desenho
+// nunca fica parado: flutuação senoidal, avanço (lunge) no ataque e tremor
+// no dano. Técnica do recorte: o frame é pré-mascarado com gradiente
+// radial (ver getMuseBossSprite) — a borda some suavemente sobre o disco
+// escuro, sem corte circular duro. Se nenhum frame carregou, usa a foto
+// antiga com o recorte circular de antes.
+// === EFEITOS DE ATAQUE DO CHEFÃO MUSE (rodada 8) ===
+// Explosão roxa do impacto do tiro do Muse (na jogadora ou no chão):
+// flash roxo + partículas roxas. Usa o sistema de explosões/partículas
+// existente (o teto de PERF_LIMITS continua valendo).
+function createMuseImpactBurst(x, y) {
+    if (!renderEffects) return;
+    addExplosion({ x: x, y: y, size: 6, maxSize: 46, life: 16, maxLife: 16, color: '#ff00ff', inner: '#ffccff' });
+    const colors = ['#ff66ff', '#ff00ff', '#cc66ff', '#ffffff', '#aa00ff'];
+    for (let i = 0; i < 12; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 5;
+        addParticle({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.2, life: 26, color: colors[i % colors.length], size: Math.random() * 3 + 2 });
+    }
+}
+
+// Rajada roxa na boca do canhão no instante do disparo do Muse:
+// flash pequeno + partículas roxas voando para todos os lados.
+function createMuseFireBurst(x, y) {
+    if (!renderEffects) return;
+    addExplosion({ x: x, y: y, size: 4, maxSize: 26, life: 10, maxLife: 10, color: '#ff00ff', inner: '#ffffff' });
+    for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 2 + Math.random() * 4;
+        addParticle({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 20, color: i % 3 === 0 ? '#ffffff' : '#ff66ff', size: Math.random() * 2.5 + 1.5 });
+    }
+}
+
+// Muse meio transparente, tipo fantasma: o medalhão e o disco escuro são
+// desenhados com 75% de opacidade para o fundo aparecer através dele. O
+// anel neon e o brilho ficam FORTES (opacidade total) para o chefão seguir
+// bem visível no meio do combate. Só o Muse muda — os chefões das fases
+// 1–7 (sprites normais) não usam esta função.
+const MUSE_GHOST_ALPHA = 0.75;
+
+function drawMuseBoss(enemy, drawY, drawSize) {
+    const w = enemy.w || enemy.size;
+    const time = (frameNow || 0) * 0.001;
+    const mcx0 = enemy.x + w / 2;
+    const mcy0 = drawY + drawSize / 2;
+    const r = drawSize / 2;
+
+    // Estado do chefão: hurt > attack > idle.
+    const state = (enemy.hitTimer > 0 || enemy.isDying) ? 'hurt'
+        : (enemy.aimTimer > 0 || enemy.weaponFlash > 0) ? 'attack' : 'idle';
+
+    // Avanço do ataque (0 → 1 enquanto mira; 1 no disparo) e direção.
+    const attackT = enemy.aimTimer > 0
+        ? Math.max(0, Math.min(1, 1 - enemy.aimTimer / 45))
+        : (enemy.weaponFlash > 0 ? 1 : 0);
+    const playerCX = posX + (frameWidth * scale) / 2;
+    const lungeDir = playerCX >= mcx0 ? 1 : -1;
+    const lungeX = lungeDir * attackT * 18;
+
+    // Flutuação constante + tremor ao levar dano.
+    const bobY = Math.sin(time * 2.2) * 6;
+    const shakeX = state === 'hurt' ? (Math.random() - 0.5) * 10 : 0;
+    const shakeY = state === 'hurt' ? (Math.random() - 0.5) * 8 : 0;
+    const mcx = mcx0 + lungeX + shakeX;
+    const mcy = mcy0 + bobY + shakeY;
+    const scalePulse = 1 + 0.05 * attackT + 0.02 * Math.sin(time * 2.2);
+
+    // Disco escuro atrás (o fundo escuro do frame some nele) + brilho.
+    // Translúcido (fantasma): o fundo aparece através do disco.
+    ctx.save();
+    ctx.globalAlpha = MUSE_GHOST_ALPHA;
+    ctx.shadowColor = '#ff00ff';
+    ctx.shadowBlur = renderEffects ? (state === 'attack' ? 42 : 30) : 0;
+    ctx.beginPath();
+    ctx.arc(mcx, mcy, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#1a0b2e';
+    ctx.fill();
+    ctx.restore();
+
+    // Frame animado com borda suave (medalhão); fallback para a foto antiga.
+    // Translúcido também (fantasma) — o anel neon abaixo continua forte.
+    const sprite = getMuseBossSprite(state);
+    if (sprite) {
+        const d = r * 2 * scalePulse;
+        ctx.save();
+        ctx.globalAlpha = MUSE_GHOST_ALPHA;
+        ctx.drawImage(sprite, mcx - d / 2, mcy - d / 2, d, d);
+        ctx.restore();
+    } else if (museBossImg.complete && museBossImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = MUSE_GHOST_ALPHA;
+        ctx.beginPath();
+        ctx.arc(mcx, mcy, r - 3, 0, Math.PI * 2);
+        ctx.clip();
+        const iw = museBossImg.naturalWidth, ih = museBossImg.naturalHeight;
+        const side = Math.min(iw, ih);
+        ctx.drawImage(museBossImg, (iw - side) / 2, (ih - side) / 2, side, side,
+            mcx - r + 3, mcy - r + 3, (r - 3) * 2, (r - 3) * 2);
+        ctx.restore();
+    }
+
+    // Flash branco ao levar dano.
+    if (state === 'hurt') {
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(mcx, mcy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // Anel neon pulsante (mais forte no ataque, piscando no dano).
+    ctx.save();
+    const pulse = state === 'attack' ? 1
+        : state === 'hurt' ? 0.35 + 0.6 * Math.abs(Math.sin((frameNow || 0) * 0.03))
+        : 0.7 + 0.3 * Math.sin((frameNow || 0) * 0.005);
+    ctx.strokeStyle = '#ff66ff';
+    ctx.globalAlpha = pulse;
+    ctx.lineWidth = state === 'attack' ? 6 : 4;
+    ctx.shadowColor = '#ff00ff';
+    ctx.shadowBlur = renderEffects ? (state === 'attack' ? 30 : 18) : 0;
+    ctx.beginPath();
+    ctx.arc(mcx, mcy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Carregamento do ataque: energia roxa se acumulando ao redor do
+    // medalhão enquanto mira (attackT 0 → 1) e no instante do disparo.
+    // Soma ao telegrafado (linha + "!"), não o substitui.
+    if (state === 'attack' && renderEffects) {
+        const charge = attackT;
+        // Halo roxo crescente ao redor do medalhão.
+        ctx.save();
+        ctx.globalAlpha = 0.12 + 0.30 * charge;
+        ctx.strokeStyle = '#ff00ff';
+        ctx.lineWidth = 3 + 4 * charge;
+        ctx.shadowColor = '#ff00ff';
+        ctx.shadowBlur = 18 + 26 * charge;
+        ctx.beginPath();
+        ctx.arc(mcx, mcy, r * (1 + 0.10 * charge), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        // Orbes de energia orbitando e convergindo para o medalhão.
+        const orbs = 5;
+        for (let i = 0; i < orbs; i++) {
+            const oa = time * 3 + (i * Math.PI * 2) / orbs;
+            const or = r + 16 * (1 - charge);
+            const ox = mcx + Math.cos(oa) * or;
+            const oy = mcy + Math.sin(oa) * or * 0.85;
+            ctx.save();
+            ctx.globalAlpha = 0.55 + 0.45 * charge;
+            ctx.fillStyle = '#ff66ff';
+            ctx.shadowColor = '#ff00ff';
+            ctx.shadowBlur = 12 + 10 * charge;
+            ctx.beginPath();
+            ctx.arc(ox, oy, 3 + 3 * charge, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+        // Brilho na boca do disparo (de onde o raio vai sair).
+        const aimNow = getEnemyAimDirection(enemy);
+        ctx.save();
+        ctx.globalAlpha = 0.3 + 0.6 * charge;
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = '#ff00ff';
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(aimNow.x, aimNow.y, 4 + 6 * charge, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
     }
 }
@@ -2819,6 +4289,77 @@ function drawEnemyWeapon(enemy, drawY, drawSize) {
     ctx.restore();
 }
 
+// Telegraph da mira (reusado por soldados, robôs, chefão e drone): linha
+// tracejada até a jogadora enquanto o inimigo aponta (~0,5s antes do tiro)
+// + "!" piscando acima dele.
+function drawEnemyAimTelegraph(enemy) {
+    if (!enemy || enemy.aimTimer <= 0) return;
+    const w = enemy.w || enemy.size;
+    const aimNow = getEnemyAimDirection(enemy);
+    const aimColor = enemy.isBoss ? '#ff66ff' : (enemy.type === 'robot' ? '#66ccff' : (enemy.type === 'drone' ? '#ffaa00' : '#ff6644'));
+    ctx.save();
+    ctx.strokeStyle = aimColor;
+    ctx.globalAlpha = 0.55 + 0.35 * Math.sin((frameNow || 0) * 0.02);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(aimNow.x, aimNow.y);
+    ctx.lineTo(aimNow.x + Math.cos(aimNow.angle * Math.PI / 180) * 260,
+               aimNow.y + Math.sin(aimNow.angle * Math.PI / 180) * 260);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 18px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', enemy.x + w / 2, enemy.y - 8);
+    ctx.restore();
+}
+
+// Drone de ataque: disco metálico com rotor girando, olho vermelho brilhante
+// e luzes de navegação — desenho próprio, sem o sprite da Juliette.
+// Drone de ataque: quadricóptero com 4 motores (imagem PNG com
+// transparência). O balanço de voo vem de enemy.y (senoidal, em
+// updateEnemies); aqui só desenhamos a imagem na proporção dela, mais o
+// flash do tiro. Mira telegrafada e barra de vida são desenhadas em
+// drawEnemies; os átomos orbitantes, em drawEnemyAtoms.
+function drawDrone(enemy, time) {
+    const w = enemy.w || 52, h = enemy.h || 34;
+    const cx = enemy.x + w / 2, cy = enemy.y + h / 2;
+    ctx.save();
+    if (droneImg.complete && droneImg.naturalWidth > 0) {
+        // Largura visual maior que a caixa de colisão (o sprite é largo);
+        // a altura segue a proporção da imagem.
+        const dw = Math.max(w * 1.8, 92);
+        const dh = dw * droneImg.naturalHeight / droneImg.naturalWidth;
+        ctx.shadowColor = 'rgba(255, 170, 0, 0.8)';
+        ctx.shadowBlur = renderEffects ? 10 : 0;
+        ctx.drawImage(droneImg, cx - dw / 2, cy - dh / 2, dw, dh);
+        ctx.shadowBlur = 0;
+    } else {
+        // Fallback enquanto a imagem carrega: disco metálico simples.
+        ctx.fillStyle = '#4a4f5c';
+        ctx.beginPath(); ctx.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffaa00';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(cx, cy, w / 2 - 2, h / 2 - 2, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Flash do tiro na direção da mira (mirando ou no instante do disparo).
+    // Na boca do canhão — mesmo ponto de onde o tiro nasce (getEnemyAimDirection).
+    if (enemy.aimTimer > 0 || enemy.weaponFlash > 0) {
+        const aim = getEnemyAimDirection(enemy);
+        const fx = aim.x;
+        const fy = aim.y;
+        ctx.save();
+        ctx.globalAlpha = enemy.weaponFlash > 0 ? enemy.weaponFlash / 6 : 0.6;
+        ctx.fillStyle = '#fff7a8';
+        ctx.shadowColor = '#ffaa00';
+        ctx.shadowBlur = renderEffects ? 12 : 0;
+        ctx.beginPath(); ctx.arc(fx, fy, 5 + (enemy.weaponFlash || 0), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+    }
+    ctx.restore();
+}
+
 // Desenhar inimigos com efeitos cyberpunk
 function drawEnemies() {
     const time = (frameNow || Date.now()) * 0.008;
@@ -2833,6 +4374,20 @@ function drawEnemies() {
         // Efeito cyberpunk piscante para os inimigos
         const glowIntensity = Math.sin(time * 2 + enemy.x * 0.01) * 0.3 + 0.7;
         const pulseIntensity = Math.sin(time * 4 + enemy.y * 0.01) * 0.2 + 0.8;
+
+        // Drone de ataque: desenho próprio (disco metálico + rotor), sem o
+        // sprite da Juliette — inclui mira telegrafada e barra de vida.
+        if (enemy.renderMode === 'drone') {
+            drawDrone(enemy, time);
+            drawEnemyAimTelegraph(enemy);
+            const healthPercent = enemy.health / enemy.maxHealth;
+            ctx.fillStyle = 'rgba(100, 0, 0, 0.8)';
+            ctx.fillRect(enemy.x - 2, enemy.y - 10, w + 4, 6);
+            const healthGlow = Math.sin(time * 5) * 0.3 + 0.7;
+            ctx.fillStyle = `rgba(0, ${Math.floor(255 * healthGlow)}, 0, ${healthGlow})`;
+            ctx.fillRect(enemy.x, enemy.y - 8, (w * healthPercent), 4);
+            continue;
+        }
 
         // === NOVO: inimigos usando o mesmo spritesheet da personagem principal ===
         if (enemy.renderMode === 'spriteForge') {
@@ -2859,25 +4414,50 @@ function drawEnemies() {
             const frames = enemyAnimationFrames[animState] || enemyAnimationFrames.idle;
             const spriteImage = frames?.[enemy.anim?.frameIndex || 0];
             const facingRight = !!enemy.ai?.facingRight;
-            const drawSize = PLAYER_RENDER_CONFIG.visual.targetVisibleHeight;
-            const drawX = enemy.x + w / 2 - drawSize / 2;
+            // Mesma regra da jogadora: altura 110 (× escala do chefão) e largura
+            // proporcional ao quadro — nunca esticar o sprite para quadrado.
+            // drawSize/drawY (quadro inteiro) continuam valendo para o medalhão
+            // do Muse; o sprite comum usa o recorte (ENEMY_SPRITE_CROP), que
+            // ancora os pés no chão (ver tabela: o quadro tem margem em cima
+            // e embaixo e desenhá-lo inteiro flutuava o chefão).
+            const baseDrawSize = PLAYER_RENDER_CONFIG.visual.targetVisibleHeight;
+            const drawSize = baseDrawSize * (enemy.visualScale || 1);
             const drawY = enemy.y + h - drawSize;
+            const crop = ENEMY_SPRITE_CROP[animState] || ENEMY_SPRITE_CROP.idle;
+            const cropScale = drawSize / 256;
+            const spriteDrawH = crop.h * cropScale;
+            const spriteDrawW = crop.w * cropScale;
+            const spriteDrawX = enemy.x + w / 2 - spriteDrawW / 2;
+            const spriteDrawY = enemy.y + h - spriteDrawH;
 
-            // === DESENHAR AURA DO CHEFÃO (ANTES DO SPRITE) ===
-            if (enemy.isBoss) {
+            // === AURA DO CHEFÃO (ANTES DO SPRITE) ===
+            // Antes eram dois fillRect roxos em volta da caixa de colisão —
+            // formavam o retângulo roxo feio do print do Julio. Agora é um
+            // gradiente radial suave centrado no corpo visível, sem nenhuma
+            // borda reta; o brilho roxo que acompanha a silhueta já vem do
+            // shadowBlur do sprite (definido acima).
+            if (enemy.isBoss && renderEffects) {
                 const auraPulse = Math.sin(time * 4) * 0.3 + 0.7;
-                const auraSize = 15 * auraPulse;
-                
-                // Aura roxa externa
-                ctx.fillStyle = `rgba(139, 0, 255, ${0.15 * auraPulse})`;
-                ctx.fillRect(enemy.x - auraSize, enemy.y - auraSize, w + auraSize * 2, h + auraSize * 2);
-                
-                // Aura roxa interna (mais forte)
-                ctx.fillStyle = `rgba(139, 0, 255, ${0.25 * auraPulse})`;
-                ctx.fillRect(enemy.x - auraSize/2, enemy.y - auraSize/2, w + auraSize, h + auraSize);
+                const auraCX = enemy.x + w / 2;
+                const auraCY = spriteDrawY + spriteDrawH / 2;
+                const auraR = Math.max(spriteDrawW, spriteDrawH) * 0.72;
+                const auraGrad = ctx.createRadialGradient(auraCX, auraCY, auraR * 0.15, auraCX, auraCY, auraR);
+                auraGrad.addColorStop(0, `rgba(139, 0, 255, ${0.16 * auraPulse})`);
+                auraGrad.addColorStop(1, 'rgba(139, 0, 255, 0)');
+                ctx.save();
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = auraGrad;
+                ctx.beginPath();
+                ctx.arc(auraCX, auraCY, auraR, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
             }
 
-            if (spriteImage && spriteImage.complete && spriteImage.naturalWidth > 0) {
+            // Chefão Muse: medalhão animado do Jolly (com fallback para o
+            // sprite normal se nenhuma arte carregou ainda).
+            if (enemy.isMuse && museBossArtReady()) {
+                drawMuseBoss(enemy, drawY, drawSize);
+            } else if (spriteImage && spriteImage.complete && spriteImage.naturalWidth > 0) {
                 ctx.save();
                 // Diferenciação visual por classe sem duplicar PNGs.
                 // O filtro afeta somente a imagem desenhada e preserva sua transparência.
@@ -2891,22 +4471,29 @@ function drawEnemies() {
                 if (!facingRight) {
                     ctx.translate(enemy.x + w / 2, 0);
                     ctx.scale(-1, 1);
-                    ctx.drawImage(spriteImage, -drawSize / 2, drawY, drawSize, drawSize);
+                    ctx.drawImage(spriteImage, crop.x, crop.y, crop.w, crop.h, -spriteDrawW / 2, spriteDrawY, spriteDrawW, spriteDrawH);
                 } else {
-                    ctx.drawImage(spriteImage, drawX, drawY, drawSize, drawSize);
+                    ctx.drawImage(spriteImage, crop.x, crop.y, crop.w, crop.h, spriteDrawX, spriteDrawY, spriteDrawW, spriteDrawH);
                 }
                 ctx.restore();
             }
 
-            drawEnemyWeapon(enemy, drawY, drawSize);
+            // O Muse não usa arma desenhada (atira do retrato); os demais sim.
+            if (!enemy.isMuse) drawEnemyWeapon(enemy, spriteDrawY, spriteDrawH);
+
+            // Telegraph da mira (linha tracejada + "!") — ver drawEnemyAimTelegraph.
+            drawEnemyAimTelegraph(enemy);
 
             // Soldados, robôs e chefões compartilham os mesmos quadros; somente o filtro,
             // a escala e os efeitos de classe diferenciam sua apresentação.
 
             // === DESENHAR COROA/INDICADOR DE CHEFÃO ===
-            if (enemy.isBoss) {
+            // O Muse não usa a coroa (o retrato + o nome já identificam o chefão).
+            if (enemy.isBoss && !enemy.isMuse) {
                 ctx.globalAlpha = 1.0;
-                const crownY = enemy.y - 15;
+                // Acima do sprite (a estrela acompanha a cabeça visível, que
+                // agora encosta no topo da caixa por causa do recorte).
+                const crownY = spriteDrawY - 34;
                 const crownX = enemy.x + w / 2;
                 
                 // Estrela dourada acima do chefão
@@ -2997,7 +4584,20 @@ function drawEnemies() {
         if (enemy.isBoss) {
             // === BARRA DE VIDA ESPECIAL DO CHEFÃO ===
             const barHeight = 10; // Mais alta
-            const barY = enemy.y - 20; // Mais afastada
+            // Logo acima do sprite (o chefão é 1,8× maior, então a barra sobe junto).
+            const barY = enemy.y + h - PLAYER_RENDER_CONFIG.visual.targetVisibleHeight * (enemy.visualScale || 1) - 6;
+
+            // Nome do chefão acima da barra (o Muse se apresenta).
+            ctx.save();
+            ctx.font = 'bold 12px Arial';
+            ctx.fillStyle = enemy.isMuse ? '#ff66ff' : '#FFD700';
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 3;
+            ctx.textAlign = 'center';
+            const bossName = enemy.isMuse ? '★ MUSE — CHEFÃO FINAL ★' : '★ CHEFÃO ★';
+            ctx.strokeText(bossName, enemy.x + w / 2, barY - 6);
+            ctx.fillText(bossName, enemy.x + w / 2, barY - 6);
+            ctx.restore();
             
             // Fundo da barra (preto sólido)
             ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
@@ -3169,13 +4769,13 @@ function drawExplosions() {
         ctx.globalAlpha = alpha;
         
         // Círculo de explosão
-        ctx.fillStyle = '#ff6644';
+        ctx.fillStyle = explosion.color || '#ff6644';
         ctx.beginPath();
         ctx.arc(explosion.x, explosion.y, explosion.size, 0, Math.PI * 2);
         ctx.fill();
-        
+
         // Círculo interno mais claro
-        ctx.fillStyle = '#ffaa44';
+        ctx.fillStyle = explosion.inner || '#ffaa44';
         ctx.beginPath();
         ctx.arc(explosion.x, explosion.y, explosion.size * 0.6, 0, Math.PI * 2);
         ctx.fill();
@@ -3301,24 +4901,31 @@ function activateBomb() {
     
     console.log(`💣 BOMBA ATIVADA! Bombas restantes: ${bombCount}`);
     
-    // === DESTRUIR TODOS OS INIMIGOS ===
-    let enemiesDestroyed = enemies.length;
-    let scoreGained = 0;
-    
+    // === DESTRUIR OS INIMIGOS COMUNS; FERIR O CHEFÃO ===
+    // Inimigos comuns passam por beginEnemyDeath — o mesmo caminho das
+    // mortes por tiro: cada morte conta em "Inimigos derrotados", soma os
+    // pontos do tipo (soldado 100, robô 200, drone 150) e a explosão e o som
+    // de cada morte já vêm do beginEnemyDeath. O CHEFÃO não morre com a
+    // bomba: leva 25% do HP máximo como dano normal (damageEnemy) e só morre
+    // quando o HP zera de verdade — e só aí dispara a vitória da fase.
+    // (Antes a bomba matava o chefão com 100% de vida de uma vez, o que
+    // deixava as lutas de chefão triviais.)
+    let enemiesDestroyed = 0;
+    let bossHit = false;
     for (let i = enemies.length - 1; i >= 0; i--) {
         const enemy = enemies[i];
-        
-        // Criar explosão para cada inimigo
-        createExplosion(enemy.x + enemy.size/2, enemy.y + enemy.size/2, 40);
-        
-        // Pontuação
-        scoreGained += enemy.type === 'robot' ? 200 : 100;
-        
-        // Remover inimigo
-        enemies.splice(i, 1);
+        if (enemy.isDying) continue;
+        if (enemy.isBoss) {
+            const bossDamage = Math.max(1, Math.round(enemy.maxHealth * 0.25));
+            damageEnemy(enemy, bossDamage);
+            createExplosion(enemy.x + (enemy.w || enemy.size) / 2,
+                enemy.y + (enemy.h || enemy.size) / 2, 50);
+            bossHit = true;
+            continue;
+        }
+        enemiesDestroyed++;
+        beginEnemyDeath(enemy);
     }
-    
-    gameState.score += scoreGained;
     
     // === DESTRUIR TODAS AS BALAS INIMIGAS ===
     let bulletCount = 0;
@@ -3333,7 +4940,8 @@ function activateBomb() {
     // === CRIAR EFEITO VISUAL DA BOMBA ===
     createBombExplosionEffect();
     
-    console.log(`💥 Bomba destruiu ${enemiesDestroyed} inimigos e ${bulletCount} projéteis! +${scoreGained} pontos`);
+    console.log(`💥 Bomba destruiu ${enemiesDestroyed} inimigos e ${bulletCount} projéteis!` +
+        (bossHit ? ' (chefão atingido: -25% HP)' : ''));
 }
 
 // === NOVO SISTEMA DE DISCO DE LAVA FLUTUANTE ===
@@ -3802,7 +5410,11 @@ function drawShield() {
     for (let i = 0; i < numLines; i++) {
         const angle = (time + i * Math.PI / (numLines/2)) % (Math.PI * 2);
         
-        ctx.strokeStyle = `rgba(255, 255, 255, ${0.7 * currentEnergy})`;
+        // Linhas de energia na COR do escudo (não brancas): o aro branco ao
+        // redor do sprite era estas linhas brancas + a borda brilhante do
+        // escudo inicial — o anel continua indicando a proteção, mas agora
+        // na cor do escudo (ciano/dourado) e mais suave.
+        ctx.strokeStyle = `rgba(${shieldColor[0]}, ${shieldColor[1]}, ${shieldColor[2]}, ${0.45 * currentEnergy})`;
         ctx.lineWidth = initialShieldActive ? 3 : 2;
         ctx.beginPath();
         ctx.moveTo(
@@ -3892,7 +5504,7 @@ function drawHUD() {
     // 4. ARMA E BOMBA (centro-direita)
     ctx.fillStyle = '#98FB98';
     const weaponDesc = weapons[weaponType] ? weapons[weaponType].description : 'NENHUMA';
-    const weaponText = weaponDesc.length > 12 ? weaponDesc.substring(0, 10) + '..' : weaponDesc;
+    const weaponText = weaponDesc.length > 20 ? weaponDesc.substring(0, 18) + '..' : weaponDesc;
     // Munição atual
     let ammoInfo = '';
     const w = weapons[weaponType];
@@ -3900,7 +5512,7 @@ function drawHUD() {
         if (w.currentAmmo === undefined) w.currentAmmo = w.ammo;
         ammoInfo = ` | 🔋 ${w.currentAmmo}`;
     }
-    ctx.fillText(`🔫 ${weaponText}${ammoInfo}`, CANVAS_WIDTH - 300, 15);
+    ctx.fillText(`🔫 ${weaponText}${ammoInfo}`, CANVAS_WIDTH - 340, 15);
     
     // Contador de bombas
     ctx.fillStyle = bombCooldown > 0 ? '#FF4444' : '#FF8800';
@@ -3960,11 +5572,11 @@ function drawHUD() {
     ctx.lineWidth = 1;
     ctx.strokeRect(healthBarX, healthBarY, barWidth, barHeight);
     
-    // Texto da vida
+    // Texto da vida — o segundo número é tiros recebidos / tiros para morrer.
     ctx.fillStyle = 'white';
     ctx.font = '8px Arial';
     const maxHits = getPhaseMaxHits();
-    ctx.fillText(`${playerHealth}% | ${gameState.hitsReceived}/${maxHits}`, healthBarX + barWidth/2, healthBarY + 15);
+    ctx.fillText(`${playerHealth}% | ${gameState.hitsReceived}/${maxHits} TIROS`, healthBarX + barWidth/2, healthBarY + 15);
     
     // === BARRA DE ESCUDO (direita do centro) ===
     const shieldBarX = centerX + 10;
@@ -4057,11 +5669,11 @@ function drawHUD() {
     drawControlsPanel();
 }
 
-// Desenhar painel de controles na parte inferior da tela
+// Desenhar painel de controles logo abaixo do HUD (não cobre o chão)
 function drawControlsPanel() {
     if (!controlsPanelVisible) {
         // Painel oculto - apenas mostrar indicador de toggle
-        const indicatorY = CANVAS_HEIGHT - 25;
+        const indicatorY = 100; // logo abaixo do HUD (o HUD tem 100px)
         ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
         ctx.fillRect(0, indicatorY, CANVAS_WIDTH, 25);
         
@@ -4073,7 +5685,7 @@ function drawControlsPanel() {
     }
     
     const panelHeight = 140; // Aumentado para mais espaço
-    const panelY = CANVAS_HEIGHT - panelHeight;
+    const panelY = 100; // logo abaixo do HUD (não cobre o chão)
     
     // Fundo do painel de controles
     ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
@@ -4167,6 +5779,10 @@ const MAX_ENEMIES_FORWARD_BONUS_DESKTOP = 1; // extra quando o jogador está and
 const MAX_ENEMIES_FORWARD_BONUS_MOBILE = 0;
 
 let bossQueued = false;
+// Celebração de vitória sobre o chefão: quadros restantes (~120 = 2 s) até
+// avançar de fase. Enquanto > 0, o relógio da fase fica congelado (item 2
+// da rodada 5). 0 = sem celebração em curso.
+let bossVictoryTimer = 0;
 
 function getMaxEnemiesAllowed() {
     const forward = !!(moving && backgroundScrolling && facingRight);
@@ -4204,13 +5820,26 @@ function spawnEnemies() {
         enemySpawnTimer = 0;
 
         if (bossQueued) {
-            createEnemy('boss');
+            // Na 8ª área (Fortaleza Alienígena) o chefão é o Muse.
+            createEnemy('boss', gameState.currentPhase >= 8);
             bossQueued = false;
         } else {
-            // Escolhe tipo de inimigo baseado no nível
-            // Misturar alguns "soldier" e "robot" e variar mais quando anda pra frente
-            const robotChance = (gameState.level > 3 ? 0.30 : 0.15) + ((moving && backgroundScrolling && facingRight) ? 0.10 : 0);
-            const enemyType = Math.random() < robotChance ? 'robot' : 'soldier';
+            // Drone de ataque: a partir do nível 2, chance crescente com o nível
+            // e com a área (a partir da 3ª); no máximo 3 simultâneos (4 da 5ª
+            // área em diante) para não ficar injusto junto com quem já atira.
+            const droneCap = gameState.currentPhase >= 5 ? 4 : 3;
+            const dronesNow = enemies.filter(e => e.type === 'drone' && !e.isDying).length;
+            let enemyType = null;
+            if (gameState.level >= 2 && dronesNow < droneCap) {
+                const droneChance = Math.min(0.30, 0.10 + 0.03 * (gameState.level - 2) + (gameState.currentPhase >= 3 ? 0.08 : 0));
+                if (Math.random() < droneChance) enemyType = 'drone';
+            }
+            if (!enemyType) {
+                // Escolhe tipo de inimigo baseado no nível
+                // Misturar alguns "soldier" e "robot" e variar mais quando anda pra frente
+                const robotChance = (gameState.level > 3 ? 0.30 : 0.15) + ((moving && backgroundScrolling && facingRight) ? 0.10 : 0);
+                enemyType = Math.random() < robotChance ? 'robot' : 'soldier';
+            }
             createEnemy(enemyType);
         }
 
@@ -4237,6 +5866,20 @@ function updateGamePhase() {
     }
     gameState.timeInGame = Math.floor(((frameNow || Date.now()) - gameState.gameStartTime) / 1000);
 
+    // Chefão vivo (ou celebração de vitória em curso): o relógio da fase
+    // fica congelado — a fase não termina no meio da luta com o chefão.
+    // O início do jogo é empurrado para frente a cada quadro, travando o
+    // tempo no segundo atual (o cronômetro do HUD para de correr).
+    const bossAlive = enemies.some(e => e.isBoss && !e.isDying);
+    if (bossAlive || bossVictoryTimer > 0) {
+        gameState.gameStartTime = (frameNow || Date.now()) - gameState.timeInGame * 1000;
+        if (bossVictoryTimer > 0) {
+            bossVictoryTimer--;
+            if (bossVictoryTimer === 0) onBossVictoryCelebrationEnd();
+        }
+        return;
+    }
+
     let elapsed = 0;
     let targetStage = CONTRA_STAGES.length;
     for (let i = 0; i < CONTRA_STAGES.length; i++) {
@@ -4251,11 +5894,27 @@ function updateGamePhase() {
     }
 }
 
+// Fim da celebração de vitória sobre o chefão: avança para a próxima fase
+// sem esperar o temporizador (fases 1–7). Na fase 8 não há próxima fase —
+// o Muse foi derrotado e o jogo continua em modo livre na Fortaleza, com
+// o banner de vitória final.
+function onBossVictoryCelebrationEnd() {
+    if (gameState.currentPhase >= CONTRA_STAGES.length) {
+        showBanner('🏆 VOCÊ VENCEU O JOGO!', 'O Muse foi derrotado — fim de jogo!');
+        return;
+    }
+    advanceToStage(gameState.currentPhase + 1);
+}
+
 function advanceToStage(stageNumber) {
     const nextStage = Math.max(1, Math.min(CONTRA_STAGES.length, stageNumber));
     if (nextStage <= gameState.currentPhase) return;
     gameState.currentPhase = nextStage;
     gameState.hitsReceived = 0;
+    // Na 8ª área o chefão é o Muse — avisar é metade da diversão.
+    if (nextStage === 8) {
+        showBanner('CHEFÃO FINAL: O MUSE!', 'O assistente virou chefão — boa sorte!');
+    }
     playerHealth = 100;
     enemies.length = 0;
     bullets.length = 0;
@@ -4369,7 +6028,17 @@ const targetFrameTime = 1000 / targetFPS;
 console.log(`🎮 Dispositivo: ${isMobile ? 'Mobile' : 'Desktop'} | FPS Alvo: ${targetFPS}`);
 
 // Pausa funcional: interrompe atualização e física sem perder a cena atual.
-function togglePause() { if (!gameState.gameOver) { gameState.paused = !gameState.paused; resetInputState(); } }
+// Pausa robusta (rodada 12): a compensação do tempo pausado é feita de
+// forma SÍNCRONA em togglePause(), com performance.now() — e não mais por
+// re-ancoramento a cada quadro pausado (rodada 10). O re-ancoramento por
+// quadro só funciona se o rAF continuar rodando pausado; com a aba oculta
+// ou o navegador limitando o rAF, nenhum quadro pausado roda e o relógio
+// saltava na retomada (o teste ao vivo mediu o contador caindo ~6–7 s por
+// 5 s de pausa). Aqui o ajuste acontece no instante da tecla P, sem
+// depender de nenhum quadro: ao pausar, marca o instante; ao retomar,
+// empurra o início do jogo pelo tempo pausado, de uma só vez.
+let pauseStartedAt = 0; // instante (performance.now) em que o jogo pausou
+function togglePause() { if (!gameState.gameOver) { gameState.paused = !gameState.paused; if (gameState.paused) { pauseStartedAt = performance.now(); } else if (pauseStartedAt !== 0) { if (gameState.gameStartTime !== 0) { gameState.gameStartTime += performance.now() - pauseStartedAt; } pauseStartedAt = 0; } resetInputState(); } }
 function drawPauseOverlay() {
     ctx.save(); ctx.fillStyle = 'rgba(5, 5, 20, 0.72)'; ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     ctx.textAlign = 'center'; ctx.fillStyle = '#FFD700'; ctx.font = `bold ${Math.max(28, Math.min(52, CANVAS_WIDTH * 0.045))}px Arial`;
@@ -4387,8 +6056,23 @@ function gameLoop(currentTime) {
         return;
     }
     lastFrameTime = currentTime;
+    try {
     enforceTransientLimits();
-    
+
+    // Rede de segurança: se o Game Over ficar preso atrás da animação de
+    // morte por mais de ~5s, força a exibição da tela (o jogo nunca trava
+    // sem tela de Game Over).
+    if (gameState.gameOver && isInSpecialAnim && currentAnim === 'death') {
+        gameOverStuckFrames++;
+        if (gameOverStuckFrames > 300) {
+            isInSpecialAnim = false;
+            currentAnim = 'idle';
+            gameOverStuckFrames = 0;
+        }
+    } else {
+        gameOverStuckFrames = 0;
+    }
+
     if (gameState.gameOver && !(isInSpecialAnim && currentAnim === 'death')) {
         // Desenha tela de game over somente depois de concluir a animação de morte
         ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
@@ -4398,20 +6082,42 @@ function gameLoop(currentTime) {
         ctx.textAlign = 'center';
         ctx.fillText('GAME OVER', CANVAS_WIDTH/2, CANVAS_HEIGHT/2);
         ctx.font = '24px Arial';
-        ctx.fillText(`Final Score: ${gameState.score}`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 50);
-        ctx.fillText(`Fase Alcançada: ${gameState.currentPhase}`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 80);
-        ctx.fillText(`Tempo Jogado: ${Math.floor(gameState.timeInGame / 60)}m ${gameState.timeInGame % 60}s`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 110);
-        ctx.fillText('Press R to Restart', CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 140);
-        requestAnimationFrame(gameLoop);
+        ctx.fillText(`Pontuação final: ${gameState.score}`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 50);
+        ctx.fillText(`Área alcançada: ${gameState.currentPhase} — ${getCurrentStage()?.name || ''}`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 80);
+        ctx.fillText(`Tempo de jogo: ${Math.floor(gameState.timeInGame / 60)}m ${gameState.timeInGame % 60}s`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 110);
+        ctx.fillText(`Inimigos derrotados: ${gameState.enemiesDefeated}`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 140);
+        ctx.fillText('Pressione R para jogar novamente', CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 170);
         return;
     }
-    if (gameState.paused) { drawPauseOverlay(); requestAnimationFrame(gameLoop); return; }
-    
+    if (gameState.paused) {
+        // Pausado: o relógio já foi compensado de forma síncrona em
+        // togglePause() (ver acima) — não re-ancorar aqui: fazer os dois
+        // dobraria a compensação e o tempo andaria para trás. Os demais
+        // sistemas já congelam sozinhos, pois o loop retorna antes de
+        // atualizá-los — inclusive o escudo inicial, cujo timer só desce em
+        // updateShield(), que não roda pausado.
+        drawPauseOverlay(); return;
+    }
+
+    // Power-up inicial na primeira carga (o jogo começa sem passar por restartGame).
+    spawnInitialPowerup();
+
     // Atualizar mira contínua (segurar ↑/↓)
     updateAimHoldRotation(currentTime);
 
     // Limpa a tela
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    // Tremor de tela do ataque do Muse: o mundo inteiro treme por alguns
+    // quadros (o restore fica antes de drawHUD, então o HUD fica parado).
+    let museShakeOX = 0, museShakeOY = 0;
+    if (renderEffects && museShakeFrames > 0) {
+        museShakeFrames--;
+        museShakeOX = (Math.random() - 0.5) * 2 * museShakeMag;
+        museShakeOY = (Math.random() - 0.5) * 2 * museShakeMag;
+    }
+    ctx.save();
+    ctx.translate(museShakeOX, museShakeOY);
     
     // === ATUALIZAR SISTEMA DE FASES ===
     updateGamePhase();
@@ -4423,6 +6129,10 @@ function gameLoop(currentTime) {
     
     // Desenha o fundo animado
     drawBackground();
+    // Animação da Cachoeira (só fase 3): filetes, névoa e brilho no lago.
+    drawWaterfallFX();
+    // Vida ambiente dos fundos (todas as fases): vento, fumaça, neve, etc.
+    drawAmbientLife();
     
     // Desenha plataformas e canhões fixos
     drawPlatforms();
@@ -4444,6 +6154,8 @@ function gameLoop(currentTime) {
     updateParticles();
     updateShield(); // NOVO: Atualizar sistema de escudo
     updateLavaDisc(); // NOVO: Atualizar disco de lava
+    updateBanners();
+    updateFloatingTexts();
     
     // === ATUALIZAR SISTEMA GEMINI ===
     // updateGeminiSystems(); // NOVO: Atualizar sistema de IA Gemini (função não implementada)
@@ -4517,6 +6229,13 @@ function gameLoop(currentTime) {
         drawPlayer();
     }
 
+    // Raios da jogadora (rodada 10): desenhados DEPOIS dela, por cima dela
+    // e dos inimigos — antes ficavam por baixo do sprite e o tiro aparecia
+    // atrás dela. As balas inimigas já foram desenhadas antes (drawBullets()).
+    drawBullets(true);
+
+    ctx.restore(); // Fim do tremor de tela — o HUD fica parado.
+
     // Desenha HUD
     drawHUD();
     
@@ -4527,8 +6246,18 @@ function gameLoop(currentTime) {
 
     // Indicador de ângulo de tiro (seta + números) - desenhar por último para ficar sempre visível
     drawAimIndicator();
-    
-    requestAnimationFrame(gameLoop);
+
+    // Avisos e textos flutuantes, e scanlines CRT por cima de tudo.
+    drawBanners();
+    drawFloatingTexts();
+    drawScanlines();
+    } catch (e) {
+        // Um quadro com erro nunca mais pode matar o jogo (tela preta e
+        // loop parado): registra e segue para o próximo quadro.
+        console.error('Erro no frame do jogo (o loop continua):', e);
+    } finally {
+        requestAnimationFrame(gameLoop);
+    }
 }
 
 // Função para reiniciar o jogo
@@ -4538,6 +6267,7 @@ function restartGame() {
     gameState.lives = 3;
     gameState.level = 1;
     gameState.paused = false;
+    pauseStartedAt = 0; // sem pausa pendente após reiniciar
     gameState.gameOver = false;
     // === RESETAR SISTEMA DE FASES ===
     gameState.currentPhase = 1;
@@ -4555,6 +6285,9 @@ function restartGame() {
     sequenceFrameCounter = 0;
     specialAnimTimer = 0;
     isInSpecialAnim = false;
+    gameOverStuckFrames = 0;
+    museShakeFrames = 0;
+    museShakeMag = 0;
     posX = 100;
 
     // Resetar mira 360°
@@ -4602,6 +6335,7 @@ function restartGame() {
     gameState.enemiesDefeated = 0;
     gameState.bossesDefeated = 0;
     bossQueued = false;
+    bossVictoryTimer = 0;
     for (const k in weapons) {
         if (typeof weapons[k].ammo === 'number') {
             weapons[k].currentAmmo = weapons[k].ammo;
@@ -4610,12 +6344,16 @@ function restartGame() {
     
     // Resetar spawn timer
     enemySpawnTimer = 0;
+
+    // Power-up inicial perto do spawn (ensina a mecânica logo no começo).
+    initialPowerupSpawned = false;
+    spawnInitialPowerup();
 }
 
 // Inicia o jogo quando todas as imagens necessárias carregarem (ou falharem).
 // O contador é calculado dinamicamente para incluir ataque e as seis animações novas.
 const requiredGameImages = [
-    sceneImg, backgroundImg, backgroundImgA, backgroundImgPhase2,
+    ...stageBackgroundImgs, droneImg,
     ...Object.values(playerImages).flatMap(value => Array.isArray(value) ? value : [value])
 ];
 let imagesLoaded = 0;
@@ -4631,6 +6369,11 @@ function checkImagesLoaded(image) {
     if (imagesLoaded >= totalImages && !gameStarted) {
         gameStarted = true;
         actionFrameIndex = 0;
+        // Partida nova no primeiro carregamento: 3 bombas, sempre (o jogo
+        // começa sem passar por restartGame — a declaração já vale 3, mas
+        // este reset explícito garante o valor no início real do jogo).
+        bombCount = 3;
+        bombCooldown = 0;
         console.log('Carregamento concluído. Iniciando Juliette Psicose 2D...');
         gameLoop();
     }
@@ -5155,6 +6898,13 @@ function preventMobileZoom() {
     }, false);
 }
 
+// Alternar mostrador de ângulos: painel HTML + anel desenhado no canvas.
+function toggleAimSettings() {
+    const panel = document.getElementById('aimSettings');
+    if (panel) panel.classList.toggle('collapsed');
+    aimIndicatorVisible = panel ? !panel.classList.contains('collapsed') : !aimIndicatorVisible;
+}
+
 // Inicializar botão de tela cheia e redimensionamento quando DOM carregar
 document.addEventListener('DOMContentLoaded', () => {
     const fullscreenBtn = document.getElementById('fullscreenBtn');
@@ -5165,6 +6915,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // UI: sliders do mostrador de ângulos
     const opacityInput = document.getElementById('aimOpacity');
     const scaleInput = document.getElementById('aimScale');
+
+    // Título do painel recolhe/abre o mostrador de ângulos
+    const aimPanel = document.getElementById('aimSettings');
+    const aimTitle = aimPanel ? aimPanel.querySelector('.aim-settings-title') : null;
+    if (aimTitle) {
+        aimTitle.style.cursor = 'pointer';
+        aimTitle.title = 'Clique para mostrar/ocultar os ângulos (tecla G)';
+        aimTitle.addEventListener('click', toggleAimSettings);
+    }
 
     if (opacityInput) {
         // inicial
@@ -5185,6 +6944,9 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Inicializar sistema de sons
     initializeSounds();
+
+    // Inicializar a Rádio Tatuapé FM (botão 📻, começa desligada)
+    initRadio();
     
     // Inicializar controles móveis
     initMobileControls();
