@@ -330,7 +330,7 @@ canvas::after {
     left: 50%;
     bottom: 20px;
     transform: translateX(-50%);
-    width: 220px;
+    width: 240px;
     display: flex;
     justify-content: center;
 }
@@ -339,32 +339,79 @@ canvas::after {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     grid-template-rows: repeat(2, 1fr);
-    gap: 8px;
+    gap: 6px;
     justify-items: center;
     align-items: center;
-    max-width: 180px;
+    max-width: 232px;
 }
 
+/* Botões de armas — cards no estilo do print de referência: fundo verde
+   escuro, cantos arredondados, ícone colorido em cima e nome embaixo.
+   --wc é a cor do raio de cada arma em game.js (WEAPON_BEAM). */
 .weapon-button {
-    background: rgba(0, 255, 255, 0.3);
-    border: 2px solid rgba(0, 255, 255, 0.7);
-    border-radius: 8px;
+    --wc: #00e5ff;
+    background: #122b22;
+    border: 2px solid #2a2f45;
+    border-radius: 14px;
     color: white;
     font-weight: bold;
-    font-size: 14px;
-    width: 40px;
-    height: 40px;
+    width: 52px;
+    height: 58px;
+    padding: 5px 2px 4px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    position: relative;
     user-select: none;
     touch-action: manipulation;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
+.weapon-button .weapon-icon {
+    font-size: 20px;
+    line-height: 1;
+}
+
+.weapon-button .weapon-name {
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.1;
+    margin-top: 3px;
+    text-align: center;
+}
+
+.weapon-button .weapon-key {
+    position: absolute;
+    top: 2px;
+    right: 5px;
+    font-size: 8px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+/* Cor de cada arma = cor do raio dela no jogo */
+.weapon-normal { --wc: #00e5ff; }
+.weapon-spread { --wc: #b678ff; }
+.weapon-laser { --wc: #7fd4ff; }
+.weapon-machine { --wc: #ffd23e; }
+.weapon-machine .weapon-name { font-size: 8px; }
+.weapon-plasma { --wc: #ff4dff; }
+.weapon-storm { --wc: #7dff5e; }
+.weapon-nuclear { --wc: #ff7a1a; }
+.weapon-special { --wc: #ff7a1a; }
+
 .weapon-button:active {
-    background: rgba(0, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.08);
     transform: scale(0.95);
+}
+
+/* Arma ativa: borda e brilho na cor dela */
+.weapon-button.active {
+    border-color: var(--wc);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 0 14px var(--wc);
+    transform: scale(1.05);
 }
 
 
@@ -530,12 +577,14 @@ canvas::after {
         font-size: 12px;
     }
     .controls-center {
-        width: 200px;
+        width: 220px;
     }
     .weapon-button {
-        width: 36px;
-        height: 36px;
-        font-size: 13px;
+        width: 48px;
+        height: 54px;
+    }
+    .weapon-button .weapon-icon {
+        font-size: 18px;
     }
 }
 
@@ -584,13 +633,18 @@ canvas::after {
     }
     
     .controls-center {
-        width: 180px;
+        width: 200px;
         bottom: 10px;
     }
     .weapon-button {
-        width: 32px;
-        height: 32px;
-        font-size: 12px;
+        width: 44px;
+        height: 50px;
+    }
+    .weapon-button .weapon-icon {
+        font-size: 16px;
+    }
+    .weapon-button .weapon-name {
+        font-size: 8px;
     }
 }
 
@@ -711,13 +765,18 @@ canvas::after {
         height: 25px;
     }
     .controls-center {
-        width: 170px;
+        width: 195px;
         bottom: 10px;
     }
     .weapon-button {
-        width: 30px;
-        height: 30px;
-        font-size: 11px;
+        width: 42px;
+        height: 48px;
+    }
+    .weapon-button .weapon-icon {
+        font-size: 15px;
+    }
+    .weapon-button .weapon-name {
+        font-size: 8px;
     }
 }
 
