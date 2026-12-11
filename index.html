@@ -56,16 +56,18 @@
 
         <!-- Seletor de Armas (Centro) -->
         <div class="controls-center">
-            <!-- Seletor de Armas em 2 linhas -->
+            <!-- Seletor de Armas em 2 linhas — cards no estilo do print de referência:
+                 ícone colorido em cima, nome embaixo, tecla no canto; a cor de cada
+                 card é a cor do raio da arma em game.js (WEAPON_BEAM) -->
             <div class="weapon-selector">
-                <div class="weapon-button" data-key="Digit1" title="Arma Normal">1</div>
-                <div class="weapon-button" data-key="Digit2" title="Tiro Triplo">2</div>
-                <div class="weapon-button" data-key="Digit3" title="Laser">3</div>
-                <div class="weapon-button" data-key="Digit4" title="Metralhadora">4</div>
-                <div class="weapon-button" data-key="Digit5" title="Plasma">5</div>
-                <div class="weapon-button" data-key="Digit6" title="Tempestade">6</div>
-                <div class="weapon-button" data-key="Digit7" title="Nuclear">7</div>
-                <div class="weapon-button" data-key="Digit8" title="Especial">8</div>
+                <div class="weapon-button weapon-normal" data-key="Digit1" data-weapon="normal" title="Normal — dano 20 • tecla 1"><span class="weapon-icon" aria-hidden="true">🔫</span><span class="weapon-name">Normal</span><span class="weapon-key">1</span></div>
+                <div class="weapon-button weapon-spread" data-key="Digit2" data-weapon="spread" title="Triplo — dano 18, 3 tiros • tecla 2"><span class="weapon-icon" aria-hidden="true">✳️</span><span class="weapon-name">Triplo</span><span class="weapon-key">2</span></div>
+                <div class="weapon-button weapon-laser" data-key="Digit3" data-weapon="laser" title="Laser — dano 35, perfura • tecla 3"><span class="weapon-icon" aria-hidden="true">🔆</span><span class="weapon-name">Laser</span><span class="weapon-key">3</span></div>
+                <div class="weapon-button weapon-machine" data-key="Digit4" data-weapon="machine" title="Metralhadora — dano 15, tiro rápido • tecla 4"><span class="weapon-icon" aria-hidden="true">💥</span><span class="weapon-name">Metralhadora</span><span class="weapon-key">4</span></div>
+                <div class="weapon-button weapon-plasma" data-key="Digit5" data-weapon="plasma" title="Plasma — dano 45, explosivo • tecla 5"><span class="weapon-icon" aria-hidden="true">☄️</span><span class="weapon-name">Plasma</span><span class="weapon-key">5</span></div>
+                <div class="weapon-button weapon-storm" data-key="Digit6" data-weapon="storm" title="Tempestade — dano 25, 5 tiros • tecla 6"><span class="weapon-icon" aria-hidden="true">🌩️</span><span class="weapon-name">Tempestade</span><span class="weapon-key">6</span></div>
+                <div class="weapon-button weapon-nuclear" data-key="Digit7" data-weapon="nuclear" title="Nuclear — dano 80, explosiva • tecla 7"><span class="weapon-icon" aria-hidden="true">☢️</span><span class="weapon-name">Nuclear</span><span class="weapon-key">7</span></div>
+                <div class="weapon-button weapon-special" data-key="Digit8" data-weapon="nuclear" title="Especial — hoje equipa a Nuclear • tecla 8"><span class="weapon-icon" aria-hidden="true">⭐</span><span class="weapon-name">Especial</span><span class="weapon-key">8</span></div>
             </div>
         </div>
         
@@ -95,5 +97,40 @@
     </div>
     <script src="gemini_integration.js?v=2"></script>
     <script src="game.js?v=28"></script>
+    <script>
+    // Botões de armas — sincroniza a arma ativa com os cards (sem mexer em game.js):
+    // a arma inicial do jogo é 'storm' (game.js, let weaponType = 'storm');
+    // restartGame() volta para 'normal'; equipWeapon() cobre teclas 1-8 e power-ups.
+    (function () {
+        function syncWeaponButtons(type, keyCode) {
+            document.querySelectorAll('.weapon-button').forEach(function (b) {
+                var match = keyCode
+                    ? b.getAttribute('data-key') === keyCode
+                    : b.getAttribute('data-weapon') === type;
+                b.classList.toggle('active', !!match);
+            });
+        }
+        window.syncWeaponButtons = syncWeaponButtons;
+        // Toque/clique no próprio botão: marca ele na hora (o game.js já troca
+        // a arma via data-key, então o card marcado é sempre o apertado).
+        document.querySelectorAll('.weapon-button').forEach(function (b) {
+            b.addEventListener('touchstart', function () { syncWeaponButtons(null, b.getAttribute('data-key')); }, { passive: true });
+            b.addEventListener('click', function () { syncWeaponButtons(null, b.getAttribute('data-key')); });
+        });
+        // Teclado 1-8: sincroniza depois do game.js trocar a arma (tecla 8 = Especial/Nuclear).
+        document.addEventListener('keydown', function (e) {
+            if (/^Digit[1-8]$/.test(e.code)) setTimeout(function () { syncWeaponButtons(null, e.code); }, 0);
+        });
+        if (typeof window.equipWeapon === 'function') {
+            var _equipWeapon = window.equipWeapon;
+            window.equipWeapon = function (type) { var r = _equipWeapon(type); syncWeaponButtons(type); return r; };
+        }
+        if (typeof window.restartGame === 'function') {
+            var _restartGame = window.restartGame;
+            window.restartGame = function () { var r = _restartGame(); syncWeaponButtons('normal'); return r; };
+        }
+        syncWeaponButtons('storm');
+    })();
+    </script>
 </body>
 </html>
